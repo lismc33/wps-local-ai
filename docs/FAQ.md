@@ -1,0 +1,137 @@
+# 常见问题（FAQ）
+
+> 更多排障条目见 [../README.md](../README.md)「四、故障排查」；配置细节见 [CONFIGURATION.md](CONFIGURATION.md)。
+
+## 安装与运行
+
+**Q1. 支持哪些 WPS 版本？WPS 升级后还能用吗？**
+实测基线是 **WPS Office 12.1.0.30323 个人版 x64**。P0/P1 的 RVA、导出名、`/api/v2/*` 固定 AES Key/IV 都绑定该版本。WPS 升级后先运行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File hook\verify-after-upgrade.ps1
+```
+
+输出 `OK / RETEST / FAIL` 三态报告：`OK` 无需操作；`RETEST` 按提示重跑对应探针（`stage23_foff2rva.py`、`stage31_cef_static.py`）或打开文档让实时自检确认；`FAIL` 先 `start-hook.bat stop`，重定位后再 `start`，期间 AI 自动回退官方云。
+
+**Q2. 需要管理员权限吗？会改 WPS 安装目录吗？**
+不需要管理员权限，也不修改 `D:\Users\WPS Office\<ver>` 下任何文件、hosts、证书、系统代理；不注册 `schtasks`。开机自启仅在用户 Startup 目录创建快捷方式（安装时可选）。
+
+**Q3. 为什么需要 Python / Frida？没有会怎样？**
+原生 WPS 面板 Hook 依赖 Frida 注入 `wps/et/wpp/wpspdf` 进程。没有 Python 或 Frida 时，`install.bat` 与 `start-hook.bat start` **不会报错中断**，而是自动降级为 **Gateway + MCP 模式**：WPS 原生面板保持官方行为，外部 Agent 仍可通过 MCP 使用文档操作与本地模型（`api_chat` 等）。
+
+**Q4. 怎么确认安装成功、本地模型真的被调用了？**
+
+```bat
+hook\start-hook.bat status
+curl http://127.0.0.1:8788/api/health
+```
+
+- 状态里 gateway UP、watchdog 心跳正常、无黄色告警；
+- 打开 WPS AI 面板右上角出现 `⚙ 本地模型` 浮层；
+- 触发一次生成后查看 `hook\gateway_model_calls.jsonl`，应出现 `{path, model, ms, ok:true, replyLen}` 新行；
+- `hook\wps_requests.jsonl` 能看到对应请求（头部脱敏）。
+
+**Q5. 端口 8788 被占用怎么办？**
+改 `gateway/config.json` 的 `port`（或用环境变量 `GATEWAY_PORT` 临时覆盖），同时确保 `stage24_rewrite.js` 的改写目标端口与之一致（默认 8788）。普通用户场景建议保持默认。
+
+**Q6. 如何开机自启？**
+重新运行 `install.bat` 并在询问时选择创建用户级 Startup 快捷方式 `WPS-Local-AI.lnk`（调用 `scripts\autostart-launcher.ps1`）。删除该快捷方式即可取消自启。
+
+**Q7. 支持 macOS / Linux 吗？**
+不支持。项目依赖 Windows 进程注入、Windows COM（OfficeHelper）、`Windows.Media.Ocr` 与 PowerShell 脚本。
+
+## 模型配置
+
+**Q8. 支持哪些模型服务？**
+任何 **OpenAI 兼容** `/chat/completions` 与 `/models` 接口：Ollama、LM Studio、vLLM、llama.cpp server、以及各类云端 OpenAI 兼容 API。`baseUrl` 以 `/v1` 结尾（如 `http://127.0.0.1:11434/v1`）。`provider: "echo"` 是内置测试桩，不调用上游。
+
+**Q9. 怎么改模型配置？**
+推荐在 WPS 原生 AI 面板右上角 `⚙ 本地模型` 浮层修改（可测试连接、拉取模型列表、保存并立即生效）；也可以用 `POST /api/config` 或直接编辑 `gateway/config.json` 后重启网关。热重载无需重启 WPS。
+
+**Q10. 模型回答很慢 / 超时？**
+确认上游服务本身可用（`POST /api/config/test` 看 `latencyMs`）；本机小模型建议先测 `GET /v1/chat/completions`；OCR 扫描件总预算 20s、默认前 6 页，可用 `DSH_PDF_OCR_TIMEOUT_MS` / `DSH_PDF_OCR_MAX_PAGES` 调整。
+
+**Q11. 模型返回的不是 JSON，会坏吗？**
+不会。`gateway/model-client.mjs` 会剥离 Markdown 围栏并尝试提取 JSON（`{reply, ops, save}`）；解析失败时把整段文本作为 `reply` 返回，`ops` 为空。
+
+**Q12. 面板历史会话和官方云的历史会混在一起吗？**
+不会。默认历史会话存储在本机 `.cache/ai-sessions.json`（`history-store.mjs`）；只有显式设置 `DSH_HISTORY_PASSTHROUGH=1` 才会透传官方。
+
+## 能力与限制
+
+**Q13. 为什么 Word 点「停止」后已生成的内容会丢？**
+这是 WPS 宿主行为：点「停止」→ 原生「停止确认」→ 点「继续停止」后约 0.6s，宿主在原生层撤销未完成草稿，不经过任何 JS 回调。已实测不可拦截（见 README 已知限制 ②）。建议等生成完成；`native-stream` 为实验模式，默认保持 `native`。
+
+**Q14. Excel 写公式 / 条件格式仍弹「开通大会员」？**
+检查 `hook\wps_requests.jsonl` 是否有 `/privilege_auth/v2/can_use`，`hook\stage24_rewrite_*.log` 是否有 `[ENT DIAG]` 与 `etEntShim`；确认 `DSH_ENTITLEMENT_STUB` 与 `DSH_ENT_REWRITE` 未被设为 `0`。需要对照官方行为时再分别关闭这两个开关。
+
+**Q15. Excel 条件格式没有落表？**
+v1.2.1 起已修复：网关返回纯 JS `function Macro(){...}`（无围栏、无尾部调用），颜色为 BGR 语义。若仍失败，看 `DSH_ENT_DIAG2=1` 时 `vcall ret` 是否为 1；`ketaiconditionalformat.dll` 的 RVA 绑定 12.1.0.30323，升级后需用 `hook\stage49_dis.py` 重新定位。
+
+**Q16. PDF 扫描件「全文总结」显示「服务器异常」或无摘要？**
+确认 `DSH_PDF_EXT_UPLOAD` 与 `DSH_PDF_LOCAL_OCR` 未被设为 `0`；看 `hook\pdf_ocr.log` 是否出现 `kind:"ext-upload"` 行以及 `byOcr/textLen`；确认 `stage31_network.js` 含 `karticlewebcloudsummary` 白名单。OCR 依赖系统 `Windows.Media.Ocr` 语言包（简体中文 / 英文）。
+
+**Q17. 扫描件 OCR 结果有错字？**
+正常。OCR 使用系统离线引擎 + 2× 预放大，低质量扫描件（倾斜 / 低对比 / 手写）误字率会显著升高；OCR 正文仅供本地模型摘要参考，不会落盘全文。
+
+**Q18. 为什么 `hook\wps_requests.jsonl` 里 parts 聚合行的 `upload_id` 是 `unknown`？**
+日志聚合器不解密 AESGCM 加密的 parts body，只按时间窗统计条数与字节数；不影响业务与 `parts_count/bytes_total` 统计。属已知小项（README 已知限制 10）。
+
+**Q19. 消息「复制」按钮在哪？**
+cowork 模式宿主没有原生复制入口（#8）。已通过右上角 `⚙ 本地模型` 浮层的「复制本次结果」按钮与胶囊条旁「复制」按钮（`GET /api/last-reply`）缓解。
+
+## 安全与隐私
+
+**Q20. 我的文档内容会离开本机吗？**
+只会发送到**你自己配置的模型上游**（`modelProfiles.api.baseUrl`）。网关、OCR、历史会话都在本机；项目不采集遥测。若使用官方加载项桥 / 灵犀通道，请求会发往 WPS 官方服务（与官方 AI 行为一致）。
+
+**Q21. 网关为什么没有鉴权？**
+它只监听 `127.0.0.1`，信任边界是本机当前用户。不要改 `host` 为 `0.0.0.0`；多用户共享主机时不要保留网关常驻。详见 [SECURITY.md](SECURITY.md)。
+
+**Q22. 为什么环境变量都叫 `DSH_*`？**
+项目曾名 `dsh-wps-local-ai`，`DSH_*` 已成为运行时契约名（脚本、自测、文档都依赖），因此保留；项目名、仓库名、窗口标题、快捷方式名已统一为 `wps-local-ai`。
+
+**Q23. 卸载后如何恢复官方 AI？**
+
+```bat
+install.bat uninstall
+```
+
+优雅停止 hook / watchdog / 网关并清理快捷方式（保留 `config.json`）；之后 WPS 自动走官方云 AI，本机无残留改动。
+
+**Q24. 如何备份 / 迁移配置？**
+备份 `gateway/config.json`（含密钥，注意保管）即可；其余运行时文件（`.cache/`、日志、`hook/*.pid`、`hook/selfcheck.json`）都是可再生的。换机时需重新运行 `install.bat` 并确认 WPS 版本一致。
+
+## MCP 与外部 Agent
+
+**Q25. 原生面板和 MCP 是什么关系？**
+共用同一个网关（`127.0.0.1:8788`）与同一份模型配置（`modelProfiles.api`）。原生面板走 WPS 协议链路；MCP 是给外部 Agent 的独立 stdio 工具集（15 个工具），可以只启网关而不装 Hook。
+
+**Q26. 如何在 WorkBuddy / DSH / Cursor / Claude Desktop 中注册？**
+见 [../mcp/README.md](../mcp/README.md) §三。最小配置：
+
+```json
+{
+  "mcpServers": {
+    "wps-ai": {
+      "command": "node",
+      "args": ["<项目目录>/mcp/wps-ai-mcp.mjs"],
+      "env": { "WPS_AI_GATEWAY": "http://127.0.0.1:8788" }
+    }
+  }
+}
+```
+
+**Q27. MCP 返回「网关未启动」？**
+先运行 `hook\start-hook.bat start` 或 `runtime\node.exe gateway\server.mjs`；MCP 进程本身不会崩溃，网关恢复后重试即可。
+
+**Q28. 外部 Agent 能直接改文档吗？**
+可以，通过 `wps_doc_write` / `wps_sheet_ops` / `wps_ppt_ops`（封装 OfficeHelper，COM 操作当前打开的文档）或 `api_chat`（模型返回 `ops` 且 `allowWrite=true`）。注意 MCP 的文档操作只针对**当前已打开**的文档。
+
+## 日志与诊断
+
+**Q29. 日志都在哪？**
+`hook\gateway.log`（网关）、`hook\wps_requests.jsonl`（WPS 请求）、`hook\gateway_model_calls.jsonl`（模型调用）、`hook\pdf_ocr.log`（OCR）、`hook\cowork_ws.jsonl`（cowork 帧）、`hook\stage24_rewrite_<pid>.log`（Hook 注入）、`hook\hook_runner.*.log` / `hook_watchdog.log`。字段说明见 [CONFIGURATION.md](CONFIGURATION.md) §3.2。
+
+**Q30. 想采集权益 / 加密 / 上传的诊断数据？**
+带 `DSH_ENT_DIAG=1`、`DSH_ENT_DIAG2=1` 启动（只读探针，不改返回值），日志在 `hook\stage24_rewrite_<pid>.log`。排查完请关闭；常态运行不要开。

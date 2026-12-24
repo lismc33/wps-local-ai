@@ -1,0 +1,173 @@
+# 变更记录（CHANGELOG）
+
+> 版本号与 GitHub Releases / `release/v*/MANIFEST.md` 一一对应；每版冻结快照见主工作区 `release/` 目录。
+> 详细阶段验收：`hook/stageNN_acceptance.md`；设计演进：`docs/WPS_AI模型接管_方案A_完整文档.md` §7.9–§7.13。
+
+## [未发布] — 文档完善（post-v1.2.5）
+
+### 文档
+- 新增 `docs/` 文档集：
+  - `docs/README.md` 文档中心与阅读路径
+  - `docs/ARCHITECTURE.md` 架构总览（进程模型、四条 AI 链路、权益与加密层）
+  - `docs/CONFIGURATION.md` 配置参考（`config.json` 字段、全部环境变量、日志与运行时文件）
+  - `docs/GATEWAY_API.md` 网关 API 参考（本地管理 API、OpenAI 兼容端点、WPS 协议路由、curl 示例）
+  - `docs/SECURITY.md` 安全与隐私模型
+  - `docs/FAQ.md` 常见问题
+  - `docs/DEVELOPMENT.md` 开发与自测指南
+  - `docs/CHANGELOG.md` 本文件
+- `README.md`：标题与版本口径修正为「覆盖 stage42–54」；顶部新增「文档导航」；目录树补充 `docs/` 说明；补充「版本历史」链接。
+- `docs/WPS_AI模型接管_方案A_完整文档.md`：版本头 / §0.2 口径同步为 stage42–54。
+
+> 本次仅文档变更，无任何行为代码改动；v1.2.5 冻结快照与 Release 资产 `wps-local-ai-v1.2.5.zip` 保持原样。
+
+---
+
+## [1.2.5] — 2026-12-24
+
+**收尾清理版（stage54 / 42-L）——仅文档口径修正与已知限制补录，零行为代码改动。**
+
+### 文档
+- `README.md`：标题/首段 v1.2.5；§一标题修正为 v1.2.5 现状口径；目录树 / 开关总表版本标签同步；已知限制新增第 10 条：parts 聚合摘要 `upload_id=unknown`（`gateway/server.mjs` 行为不变）。
+- `docs/WPS_AI模型接管_方案A_完整文档.md`：版本头 v2.6；§6.4 / §9 资产索引同步 v1.2.5。
+- `hook/stage53_acceptance.md`：新增 §九「Stage 54 收尾」。
+- `package.json`：1.2.4 → 1.2.5（`scripts.check` 38 步不变）。
+
+### 验证
+- `npm run check` EXIT=0；14 个隔离自测全部 EXIT=0；`verify-after-upgrade.ps1` `OK=32 RETEST=0 FAIL=0`。
+- `gateway/`、`hook/`（除 `stage53_acceptance.md`）、`mcp/`、`scripts/` 与 v1.2.4 逐字节一致。
+
+---
+
+## [1.2.4] — 2026-12-24
+
+**扫描件原生 UI「全文总结」实机闭环（stage53 / 42-K）。**
+
+### 新增
+- `/office/v5/ai/ext/file/*` 真实本地上传协议（`gateway/pdf-bridge.mjs`）：
+  - `uploads` 登记（`chunk_size=4194304`，4MB）→ `uploads/parts` base64 分片落盘 → `uploads/complete` 拼接 → 本地 OCR 或 JS 提取 → `upload_file_id`；`info` / `uploads/cancel`。
+  - complete 后正文进入 `sessions/create → upload_url_batch → PUT /local/pdf-upload/:id → kdocs_pdf_docsummerize` 摘要路径；1 页 2 片 / 2 页 3 片，实机面板摘要命中夹具正文。
+  - `DSH_PDF_EXT_UPLOAD=0` 回退旧 degraded 行为。
+- `hook/stage53_acceptance.md`、`hook/stage53_diag_report.md`、`gateway/stage53_extfile_upload_selftest.mjs`（6/6）。
+
+### 改进
+- `gateway/server.mjs`：`ext/file/uploads/parts` 请求日志按 `upload_id + 60s` 窗口聚合为 1 条摘要（`DSH_PARTS_AGG_WINDOW_MS` 可调）；stage52 遗留 56.36MB / 45,634 行历史日志归档到 `hook/archive/wps_requests.oversize-20261224.log`。
+- `package.json`：1.2.4；`npm run check` 38 步。
+
+### 已知小项
+- parts 聚合摘要 `upload_id` 记为 `unknown`（日志器不解密 AESGCM body；统计不受影响）。
+- ext complete 后客户端仍按官方路径重传一次（`PUT /local/pdf-upload`，二次 OCR ~1.7s），结果一致。
+
+---
+
+## [1.2.3] — 2026-12-24
+
+**扫描件卡点定论与路径断言（stage52 / 42-J）。**
+
+### 新增
+- `gateway/stage52_docsummerize_ocr_selftest.mjs`：`kdocs_pdf_docsummerize` 真实路径断言 4/4（扫描 PDF 上传 OCR / OCR 正文进入本地模型 prompt / 模型调用证据行 / `DSH_PDF_LOCAL_OCR=0` 降级对照）。
+- `hook/stage24_rewrite.js`（仅 `DSH_ENT_DIAG2=1`）：QtPost 探针新增 `/privilege_auth/v2/can_use` body 只读字段解析（QtCanUse，白名单字段、脱敏、最多 12 次）。
+
+### 结论
+- `kpdfaisearch.dll` 的 `can_use` 为 `wps_pdf_smartsearch` 背景调用（不改白名单）；`wps_pdf_docsummerize` 的 `can_use` 由 `kcopilotentrylite.dll` 发起并经 P0 改写放行。
+- 定位扫描件原生 UI 的新卡点：`/office/v5/ai/ext/file/uploads` 分片循环（v1.2.4 解决）。
+- `package.json`：1.2.3；`npm run check` 37 步。
+
+---
+
+## [1.2.2] — 2026-12-23
+
+**扫描件本地离线 OCR 与网关日志落盘（stage50 / 42-H1·H2；stage51 文档收口）。**
+
+### 新增
+- `gateway/extract-winocr.ps1`：独立本地 OCR 脚本（Windows.Media.Ocr 离线识别 + 2× 预放大、3200 长边钳制、zh-Hans-CN / en-US 探针、单行 JSON 输出；纯 ASCII）。
+- `gateway/pdf-bridge.mjs`：local-upload 接入扫描件 OCR——图片直跑脚本；扫描 PDF 经便携 PyMuPDF 逐页栅格化再 OCR（总预算 20s、默认前 6 页、12000 字符封顶、超时/超页 `truncated:true`、`DSH_PDF_LOCAL_OCR=0` 回退）；新增 OCR 审计日志 `hook/pdf_ocr.log`（只记字段，不落全文）。
+- `gateway/server.mjs`：`DSH_GATEWAY_LOG`（默认 `hook/gateway.log`）镜像控制台日志并脱敏。
+- `gateway/stage50_ocr_selftest.mjs`（5/5）、`gateway/stage50_gatewaylog_selftest.mjs`。
+- `hook/verify-after-upgrade.ps1` 新增 `ep.upload_url_batch` 与 `gw.ocr-script` 两项（SUMMARY 30 → 32）。
+
+### 已知限制
+- OCR 误字率随扫描质量下降（倾斜 / 低对比 / 手写显著升高）；OCR 正文仅供本地模型摘要参考。
+- `package.json`：1.2.2；`npm run check` 36 步。
+
+---
+
+## [1.2.1] — 2026-12-23
+
+**Excel「AI 条件格式」客户端渲染闭环（stage49 / 42-G）。**
+
+### 修复
+- `gateway/et-bridge.mjs`：条件格式响应改为**纯 JS** `function Macro(){...}`（去掉 Markdown 围栏与尾部 `Macro();`），修复 `ketaiconditionalformat.dll` 整体 `eval` 非法 JS（`vcall ret=0`）导致规则从未落表的问题。
+- 确定性回退脚本颜色修正为 BGR 语义（红底 `255` / 白字 `16777215`）。
+
+### 新增
+- `gateway/stage49_condfmt_selftest.mjs`（5/5）、`hook/stage49_dis.py`（只读静态分析）、`hook/stage49_ui.py`（实机 Win32 驱动）、`hook/stage49_acceptance.md`、`hook/stage49_diag_report.md`。
+
+### 验证
+- 实机：`vcall ret=1` → COM `FormatConditions.Count=1`、`AppliesTo=$A$1:$A$10`、`Interior.Color=255`，A6:A10 标红。
+- `package.json`：1.2.1；`npm run check` 34 步。
+
+---
+
+## [1.2.0] — 2026-12-22
+
+**权益桩 + Excel 加密信道 + PDF 本地全文总结，全量回归与发布冻结（stage42–48）。**
+
+### 新增
+- `gateway/entitlement-stub.mjs`（stage42/43）：统一权益桩——放行 `/privilege_auth/v2/can_use`（`reason_code=1001`）、`/vas_user_credit/*`、`/office/v5/ai/ingress/privilege/*`、`function_list`（模板兜底 `gateway/stage42_template/entry_cfg_687822.json`）；`DSH_ENTITLEMENT_STUB=0` 可关。
+- `gateway/v2-crypto.mjs`（stage47）：`/api/v2/*` AES-256-CBC 透明加解密（固定 Key/IV，`Content-MD5`）；`DSH_V2_CRYPTO=0` 可关。
+- `gateway/ai-encryption.mjs`（stage47 修复）：原生 V5 SPKI RSA 公钥 + 24 字节 UTF-8 `nonce` 的 AESGCM IV；V5 响应单行紧凑 JSON（消除 60003）。
+- `gateway/pdf-bridge.mjs` + `server.mjs`（stage47）：PDF 本地上传会话 `upload_url_batch` + `PUT /local/pdf-upload/:id` + 纯 JS PDF 文本提取 + `kdocs_pdf_docsummerize` 本地模型摘要。
+- `hook/gateway_model_calls.jsonl` 脱敏模型调用日志 + `shouldLog` 精细白名单（stage46）。
+- `hook/stage24_rewrite.js`（stage45）：P0 对 `kcopilotentrylite.dll` 的 `personalaibus` 调用做本地改写（`DSH_ENT_REWRITE=0` / `--no-ent-rewrite` 可回退）；其余模块 `[P0 ent-passthru]` 零污染。
+- 挂接目标扩展至 `wps.exe` / `et.exe` / `wpspdf.exe` / `wpp.exe`（stage44）；`pdfMainShim` / `etEntShim` 扩展（stage43）。
+- 自测：`stage42_entitlement_selftest` 5/5、`stage43_shim_selftest` 7/7、`stage46_logging_selftest` 4/4、`stage46_pdf_local_selftest` 2/2、`stage47_v2_crypto_selftest` 4/4。
+
+### 验证
+- Excel「AI 写公式」实机闭环：输出 `=SUM(A1:A10)` 并求值 `550`。
+- PDF「全文总结」「划选解释」默认模式实机闭环（stage48）。
+- `package.json`：1.2.0；`npm run check` 33 步。
+
+---
+
+## [1.1.0] — 2026-12-21
+
+**四件套接管 + 门控待机 + 设置浮层 + 独立 MCP v0.2.0 + 便携安装（stage34–41，含 v1.1.1 补丁）。**
+
+### 新增
+- **WPS 门控待机**（stage34）：无 WPS 进程时 watchdog 进入 `idle-no-wps` 待机（不拉起 runner，网关保活供 MCP）；runner 连续无 WPS ≥60s 优雅退出；WPS 启动后自动切回 `active`。
+- **配置热重载 + 原生设置浮层**（stage35）：`gateway/settings-overlay.js` + `/api/config`、`/api/config/test`、`/api/ui/settings-overlay.js`；原生 WPS AI 面板右上角 `⚙ 本地模型` 浮层，原子落盘热重载、零明文密钥返回、一键复制 MCP 配置。
+- **独立 MCP Server v0.2.0**（stage36）：`mcp/wps-ai-mcp.mjs`，零依赖 stdio JSON-RPC 2.0，15 个工具（配置/模型/状态 + 对话 + Word/Excel/PPT/PDF 文档操作），离线友好提示；自测 6/6。
+- **便携一键安装与卸载**（stage37）：`install.bat` → `scripts/setup-portable.ps1`；优先便携 `runtime/`，缺 Python/Frida 自动降级 Gateway + MCP 模式，用户级 Startup 快捷方式零管理员权限；`install.bat uninstall` 零 `taskkill` 优雅卸载。
+- **四件套接管**（stage38–40）：`gateway/et-bridge.mjs`（Excel）、`gateway/wpp-bridge.mjs`（PPT，实机「AI 检查校对」闭环）、`gateway/pdf-bridge.mjs`（PDF 伴读/总结/划词翻译/校对）；`stage31_network.js` 增量挂载 `wppMainShim`、`pdfMainShim` 与设置浮层白名单。
+- **v1.1.1 补丁**：watchdog 防 PID 复用（`Win32_Process` 命令行校验）；待机态一致性告警降级；`GET /api/last-reply` + 浮层 / 胶囊条一键「复制」（缓解 #8）。
+
+### 验证
+- `verify-after-upgrade.ps1` `OK=30 RETEST=0 FAIL=0`；静态 / ASCII / 8 个隔离回归套件 100% PASS。
+- `package.json`：1.1.0。
+
+---
+
+## [1.0.0] — 2026-12-20
+
+**首个发布：网关 + Word「帮我写」+ 历史会话 + MCP v0.1.x + 自检收敛 / watchdog 自愈（stage24–33）。**
+
+### 核心能力
+- 本地网关 `gateway/server.mjs`（零 npm 依赖，`127.0.0.1:8788`）：Word「帮我写」cowork WebSocket 协议 + 原生 `WpsBlankDraft.onAIReply / onAIReplyFinished` 写入。
+- 历史会话侧栏：`/office/v5/ai/sessions/*` + `encryption/info`，经 `stage31_network.js` 主世界 shim 直达网关。
+- P0 域名改写 `aiapichatserver` / `aiapichatserverv5`（白名单、非白名单零接触）；P1 写入钩子；P2 宿主层待命。
+- 自检按存活进程收敛（`selfcheck.pids == attachedWps == 存活 wps`，`stalePids` FIFO 上限 50）；runner / watchdog 互为守护（心跳 >60s 告警）；`verify-after-upgrade.ps1` 三态升级报告。
+- 已知限制：① #8 复制（宿主限制）；② 停止生成时宿主丢弃未完成草稿（DIAG13 定论，不可拦截）；③ P2 hits=0。
+- `package.json`：1.0.0。
+
+---
+
+## 版本兼容性
+
+| 项目 | 要求 |
+|---|---|
+| WPS Office | **12.1.0.30323 个人版 x64**（RVA / 导出名 / 固定 AES Key/IV 均绑定该版本） |
+| Node.js | ≥ 20（推荐便携 `runtime\node.exe` v24.22.1） |
+| Python + Frida（仅原生面板 Hook 需要） | Python 3.12.14 + Frida 17.32.1（便携 `runtime\python` + `runtime\python312`）；缺失时自动降级为 Gateway + MCP 模式 |
+| .NET Framework | 4.x（OfficeHelper 用系统 `csc.exe` 按需编译） |
+| 操作系统 | Windows x64（10 / 11） |
+| OCR（扫描件） | Windows 10/11 自带 `Windows.Media.Ocr` 语言包（简体中文 / 英文） |
