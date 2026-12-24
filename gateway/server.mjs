@@ -551,6 +551,75 @@ function sendJson(res, status, body) {
 }
 
 const WPS_REQ_LOG = process.env.DSH_WPS_REQ_LOG || fileURLToPath(new URL("../hook/wps_requests.jsonl", import.meta.url));
+/* stage53 (42-K/v1.2.4)：/office/v5/ai/ext/file/uploads/parts 聚合降噪。
+ * 背景：扫描件「全文总结」分片上传曾单轮灌出 2528/1378 条 parts 记录（~45MB jsonl）。
+ * 现在同一 upload_id 的 parts 在 DSH_PARTS_AGG_WINDOW_MS（默认 60000ms）窗口内合并为 1 条摘要：
+ *   {at, method, url, aggregated:true, upload_id, parts_count, bytes_total, first_at, last_at, headers:<redacted>}
+ * 其它路径日志行为不变；Cookie/token 仍在头部脱敏。 */
+const PARTS_AGG_PATH = "/office/v5/ai/ext/file/uploads/parts";
+const PARTS_AGG_WINDOW_MS = Math.max(1000, Number(process.env.DSH_PARTS_AGG_WINDOW_MS || 60000));
+const pendingPartsAgg = new Map(); // uploadId -> merged summary entry
+let partsAggChain = Promise.resolve();
+let partsFlushTimer = null;
+
+function countPartsBytes(bodyText) {
+  try {
+    const parsed = JSON.parse(String(bodyText || ""));
+    const data = typeof parsed?.data === "string" ? parsed.data : "";
+    return data.length;
+  } catch { return 0; }
+}
+
+function extractPartsUploadId(bodyText) {
+  try {
+    const parsed = JSON.parse(String(bodyText || ""));
+    return String(parsed?.upload_id || "");
+  } catch { return ""; }
+}
+
+function queuePartsLog(entry) {
+  const uploadId = extractPartsUploadId(entry.body) || "unknown";
+  const bytesLen = countPartsBytes(entry.body);
+  const existing = pendingPartsAgg.get(uploadId);
+  if (existing) {
+    existing.parts_count += 1;
+    existing.bytes_total += bytesLen;
+    existing.last_at = entry.at;
+  } else {
+    pendingPartsAgg.set(uploadId, {
+      at: entry.at,
+      method: entry.method,
+      url: entry.url,
+      headers: entry.headers,
+      aggregated: true,
+      upload_id: uploadId,
+      parts_count: 1,
+      bytes_total: bytesLen,
+      first_at: entry.at,
+      last_at: entry.at
+    });
+  }
+  if (!partsFlushTimer) {
+    partsFlushTimer = setTimeout(() => {
+      partsFlushTimer = null;
+      flushPartsAgg();
+    }, PARTS_AGG_WINDOW_MS);
+    if (typeof partsFlushTimer.unref === "function") partsFlushTimer.unref();
+  }
+}
+
+function flushPartsAgg() {
+  if (!pendingPartsAgg.size) return;
+  const lines = [];
+  for (const [, merged] of pendingPartsAgg) {
+    try { lines.push(JSON.stringify(merged) + "\n"); } catch { /* skip bad line */ }
+  }
+  pendingPartsAgg.clear();
+  partsAggChain = partsAggChain
+    .then(() => mkdir(dirname(WPS_REQ_LOG), { recursive: true }))
+    .then(() => appendFile(WPS_REQ_LOG, lines.join(""), "utf8"))
+    .catch(() => { /* logging must never break the gateway */ });
+}
 /* stage32：hook 侧证据目录（runner 日志、逐 pid 注入日志、自检文件）。
  * 自测可用 DSH_HOOK_DIR 指向临时目录，避免污染正式证据。 */
 const HOOK_DIR = process.env.DSH_HOOK_DIR || fileURLToPath(new URL("../hook", import.meta.url));
@@ -1603,18 +1672,23 @@ const server = http.createServer(async (req, res) => {
           headers: hdr,
           body: bodyText.slice(0, 20000)
         };
-        if (pathname.startsWith("/api/v2/") && bodyText) {
-          const v2d = decodeV2Request(bodyText);
-          if (v2d.encrypted && v2d.body && typeof v2d.body === "object") {
-            logEntry.v2Decoded = {
-              keys: Object.keys(v2d.body).slice(0, 20),
-              plainLen: v2d.raw.length,
-              symbol: v2d.body?.scenes?.[0]?.symbol || v2d.body?.biz_body?.sec_text?.scene || "",
-              hasPrompt: Boolean(v2d.body?.msg_body?.message?.content || v2d.body?.question || v2d.body?.query)
-            };
+        if (pathname === PARTS_AGG_PATH) {
+          /* stage53：parts 不逐条落盘，进聚合窗口（同 upload_id 合并 1 条摘要） */
+          try { queuePartsLog(logEntry); } catch { /* ignore */ }
+        } else {
+          if (pathname.startsWith("/api/v2/") && bodyText) {
+            const v2d = decodeV2Request(bodyText);
+            if (v2d.encrypted && v2d.body && typeof v2d.body === "object") {
+              logEntry.v2Decoded = {
+                keys: Object.keys(v2d.body).slice(0, 20),
+                plainLen: v2d.raw.length,
+                symbol: v2d.body?.scenes?.[0]?.symbol || v2d.body?.biz_body?.sec_text?.scene || "",
+                hasPrompt: Boolean(v2d.body?.msg_body?.message?.content || v2d.body?.question || v2d.body?.query)
+              };
+            }
           }
+          appendFile(WPS_REQ_LOG, JSON.stringify(logEntry) + "\n", "utf8").catch(() => {});
         }
-        appendFile(WPS_REQ_LOG, JSON.stringify(logEntry) + "\n", "utf8").catch(() => {});
       } catch { /* ignore */ }
     });
     req.pipe(tee);          // tee 只是旁路，不消费原始 req
@@ -1903,9 +1977,10 @@ server.listen(port, host, () => {
   console.log(`[dsh-wps-local-ai] WPS base: http://${host}:${port}/addins/wps/`);
 });
 
-/* 关停时把历史库刷盘（Ctrl+C / SIGTERM），避免防抖窗口内的最后一轮丢失。 */
+/* 关停时把历史库刷盘（Ctrl+C / SIGTERM），避免防抖窗口内的最后一轮丢失；stage53 同时冲刷 parts 聚合摘要。 */
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, async () => {
+    try { flushPartsAgg(); } catch { /* ignore */ }
     try { await flushHistoryNow(); } catch { /* ignore */ }
     process.exit(0);
   });

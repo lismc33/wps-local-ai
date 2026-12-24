@@ -14,7 +14,7 @@
 
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +23,97 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 const PDF_UPLOAD_DIR = process.env.DSH_PDF_UPLOAD_DIR || resolve(dirname(fileURLToPath(import.meta.url)), "..", ".cache", "pdf-uploads");
 const recentPdfUploads = [];
+
+/* stage53 (42-K/v1.2.4)：kaichatclient.DLL 扫描件「全文总结」前置的 /office/v5/ai/ext/file/* 云端解析
+ * 上传协议本地实现（协议读自 WPS 前端 chunk-vendors.js @2103531 / ai-search-box-function-area-dbc0f7.js
+ * @2888；请求体为 kaichatclient 事件包裹或直出 JSON，两种 shape 兼容解析）。
+ * uploads → parts(×N, base64 分片) → complete → info；complete 拼接后走 extractTextByPageWinOcr /
+ * extractTextFromUploadedPayload，正文按 file_id 记入内存索引供 summarize/docsummerize 分支取用。 */
+const EXT_UPLOAD_CHUNK_SIZE = 4 * 1024 * 1024; // 4MB：引导客户端减少 parts 次数（官方默认分片更小）
+const EXT_UPLOAD_MAX_ENTRIES = 64;             // 内存登记上限，超出淘汰最旧（含临时分片目录清理）
+const EXT_UPLOAD_TEXT_TTL_MS = 30 * 60 * 1000; // file_id → OCR 文本索引有效期
+const extUploads = new Map();   // uploadId -> {uploadId, at, fileName, ext, md5, dir, chunks:Map, complete, fileId, bytes}
+const extOcrTexts = new Map();  // fileId -> {text, uploadId, fileName, at, bytes}
+let extDecryptWarnCount = 0;    // 解密失败诊断只告警前 3 次
+let extShapeLogCount = 0;       // 解密后顶层字段形状只记录前 3 次（字段名+长度，不落内容）
+
+function randExtToken() {
+  return Math.random().toString(36).slice(2, 10);
+}
+
+function pruneExtUploads() {
+  while (extUploads.size > EXT_UPLOAD_MAX_ENTRIES) {
+    const oldestKey = extUploads.keys().next().value;
+    const oldest = extUploads.get(oldestKey);
+    extUploads.delete(oldestKey);
+    if (oldest?.dir) {
+      rm(oldest.dir, { recursive: true, force: true }).catch(() => { /* cleanup best-effort */ });
+    }
+  }
+  while (extOcrTexts.size > EXT_UPLOAD_MAX_ENTRIES) {
+    extOcrTexts.delete(extOcrTexts.keys().next().value);
+  }
+}
+
+function extUploadDirFor(uploadId) {
+  const safe = String(uploadId || "").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80);
+  return join(PDF_UPLOAD_DIR, `ext-${safe}`);
+}
+
+/** 兼容三种请求 shape：直出 {upload_id,...}、{data:{...}} 包裹、{event_data:{...}}/action 包裹。 */
+function unwrapExtBody(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return {};
+  const has = (k) => Object.prototype.hasOwnProperty.call(body, k);
+  if (has("upload_id") || has("chunk_number") || has("upload_file_id") || has("file_name") || has("md5")) return body;
+  if (body.data && typeof body.data === "object" && !Array.isArray(body.data)) return body.data;
+  if (body.event_data && typeof body.event_data === "object" && !Array.isArray(body.event_data)) return body.event_data;
+  return body;
+}
+
+/** parts 分片解码：base64（兼容 data: 前缀的 base64 头，忽略空串与空白）。 */
+function decodeExtPartData(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return { buf: Buffer.alloc(0), empty: true };
+  let s = raw.trim();
+  const m = /^data:[^;]+;base64,([\s\S]*)$/i.exec(s);
+  if (m) s = m[1];
+  s = s.replace(/\s+/g, "");
+  if (!s) return { buf: Buffer.alloc(0), empty: true };
+  const buf = Buffer.from(s, "base64");
+  return { buf, empty: buf.length === 0 };
+}
+
+async function saveExtChunkFile(dir, chunkNumber, buf) {
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, `part-${String(chunkNumber).padStart(6, "0")}.bin`), buf);
+}
+
+async function combineExtChunks(entry) {
+  const numbers = [...entry.chunks.keys()].sort((a, b) => a - b);
+  const parts = [];
+  let total = 0;
+  for (const n of numbers) {
+    const one = await readFile(join(entry.dir, `part-${String(n).padStart(6, "0")}.bin`));
+    parts.push(one);
+    total += one.length;
+  }
+  return { buf: Buffer.concat(parts), total, numbers };
+}
+
+/** 按 file_id / upload_id 查最近一次 ext 上传的正文（超 TTL 或无记录返回 ""）。 */
+export function findPdfTextById(ids) {
+  const now = Date.now();
+  for (const rawId of ids || []) {
+    const id = String(rawId || "").trim();
+    if (!id) continue;
+    const rec = extOcrTexts.get(id);
+    if (rec?.text && rec.text.trim() && now - rec.at <= EXT_UPLOAD_TEXT_TTL_MS) return rec.text;
+    const hit = recentPdfUploads.find((it) =>
+      (it.fileId === id || it.key === `ext-${id}`) && it.text && it.text.trim() && now - it.at <= EXT_UPLOAD_TEXT_TTL_MS
+    );
+    if (hit) return hit.text;
+  }
+  return "";
+}
 
 /* stage50 (42-H1/v1.2.2)：扫描件 OCR。图片页交给 gateway\extract-winocr.ps1（Windows.Media.Ocr
  * + 2x 预放大）；扫描版 PDF（无文字流）先用便携 static-python 的 PyMuPDF 逐页栅格化再逐页 OCR。
@@ -311,6 +402,29 @@ function extractPdfContext(body) {
     }
   }
 
+  /* stage53：kaichatclient 直发的 ext/file 后续请求常以 upload_file_id / file_id 指向本次
+   * ext 上传；这里先于 refs 解析收集，供 summarize/docsummerize 按 id 取 OCR 正文。 */
+  const extIds = [];
+  for (const cand of [
+    body?.upload_file_id, body?.file_id, si?.upload_file_id, si?.file_id,
+    body?.session_info?.message?.content
+  ]) {
+    if (typeof cand === "string" && looksLikeOpaqueFileId(cand)) {
+      extIds.push(cand);
+      if (cand === body?.session_info?.message?.content) userText = "";
+    }
+  }
+  if (body?.file_info && typeof body.file_info === "object") {
+    for (const k of ["upload_file_id", "file_id", "id"]) {
+      if (typeof body.file_info[k] === "string" && looksLikeOpaqueFileId(body.file_info[k])) extIds.push(body.file_info[k]);
+    }
+  }
+  if (Array.isArray(body?.file_ids)) {
+    for (const fid of body.file_ids) {
+      if (typeof fid === "string" && looksLikeOpaqueFileId(fid)) extIds.push(fid);
+    }
+  }
+
   const refs = Array.isArray(si?.refs) ? si.refs : (Array.isArray(body?.refs) ? body.refs : []);
   const refTexts = [];
   let hasCloudFileRef = false;
@@ -387,6 +501,24 @@ function extractPdfContext(body) {
   const curPage = body?.cur_page !== undefined && body?.cur_page !== null ? String(body.cur_page) : "";
   const systemPromptType = String(body?.system_prompt?.prompt_type || body?.system_prompt?.type || "").trim();
   const cloudFileOnly = hasCloudFileId && !inlineText;
+  /* stage53：ext 上传链路带来的 file_id 不再视为「云端私有文件」——正文在本地索引里可直接取到。 */
+  let extUploadedText = "";
+  if (extIds.length) {
+    extUploadedText = findPdfTextById(extIds);
+    if (extUploadedText) {
+      return {
+        userText,
+        inlineText: inlineText || extUploadedText.slice(0, 8000),
+        curPage,
+        systemPromptType,
+        hasCloudFileId,
+        cloudFileOnly: false,
+        driveIds,
+        extIds,
+        promptHasOcr: !inlineText && Boolean(extUploadedText)
+      };
+    }
+  }
 
   return {
     userText,
@@ -395,7 +527,9 @@ function extractPdfContext(body) {
     systemPromptType,
     hasCloudFileId,
     cloudFileOnly,
-    driveIds
+    driveIds,
+    extIds,
+    promptHasOcr: false
   };
 }
 
@@ -723,7 +857,9 @@ export async function handlePdfAi(req, res, pathname, deps) {
       degraded = true;
     } else {
       const userParts = [];
-      const uploadedText = !ctx.inlineText ? getLatestUploadedPdfText() : "";
+      const uploadedText = !ctx.inlineText
+        ? (findPdfTextById([...(ctx.extIds || []), body?.upload_file_id, body?.file_id, body?.upload_id]) || getLatestUploadedPdfText())
+        : "";
       if (ctx.inlineText) userParts.push(`选中/引用 PDF 文本：\n${ctx.inlineText}`);
       else if (uploadedText) userParts.push(`PDF 文档正文内容：\n${uploadedText}`);
       if (ctx.userText) userParts.push(`用户指令：${ctx.userText}`);
@@ -754,15 +890,207 @@ export async function handlePdfAi(req, res, pathname, deps) {
     return finishJson(doneFrame);
   }
 
-  /* ---------- 4. 云端文件上传 / 向量索引接口（/office/v5/ai/ext/file/*，兼容降级防白屏） ---------- */
+  /* ---------- 4. 云端文件上传接口（/office/v5/ai/ext/file/*）----------
+   * stage53：默认（DSH_PDF_EXT_UPLOAD≠0）实现真实本地协议（uploads → parts → complete → info / cancel），
+   * complete 后按有无文字流走本地 OCR / JS 文本提取，正文按 file_id 供后续 summarize 分支取用；
+   * DSH_PDF_EXT_UPLOAD=0 时退回旧 degraded 兜底（保持旧行为可对照）。 */
   if (pathname.startsWith("/office/v5/ai/ext/file/")) {
-    const fileId = String(body?.file_id || body?.upload_id || `local-pdf-${Date.now()}`);
+    const extEnabled = process.env.DSH_PDF_EXT_UPLOAD !== "0";
+    if (!extEnabled) {
+      const fileIdLegacy = String(body?.file_id || body?.upload_id || `local-pdf-${Date.now()}`);
+      return finishJson(makeEnvelope({
+        file_id: fileIdLegacy,
+        upload_id: fileIdLegacy,
+        status: "degraded",
+        degraded: true,
+        message: "当前处于本地模型模式，WPS 云端 PDF 文件上传与向量索引已降级；请划选文本或粘贴段落直接使用本地模型"
+      }));
+    }
+
+    /* 解密失败诊断（前 3 次）：shape 日志只记顶层字段名与长度，不落内容。 */
+    const extRawShapeLog = (obj, tag) => {
+      if (extShapeLogCount >= 3) return;
+      extShapeLogCount++;
+      try {
+        const keys = obj && typeof obj === "object" && !Array.isArray(obj)
+          ? Object.keys(obj).map((k) => `${k}:${typeof obj[k] === "string" ? obj[k].length : Array.isArray(obj[k]) ? `arr${obj[k].length}` : typeof obj[k]}`).slice(0, 16).join(",")
+          : `type=${typeof obj}`;
+        console.log(`[pdf-bridge] ext-file shape ${tag} ${pathname} keys/len=[${keys}]`);
+      } catch { /* ignore */ }
+    };
+
+    /* ---------- 4a. POST /office/v5/ai/ext/file/uploads ---------- */
+    if (pathname === "/office/v5/ai/ext/file/uploads") {
+      if (encCtx && (!body || Object.keys(body).length === 0)) {
+        if (extDecryptWarnCount < 3) {
+          extDecryptWarnCount++;
+          console.log(`[pdf-bridge] ext-file uploads: encrypted body not decrypted (headers alg=${String(req.headers["x-encryption-algorithm"] || "")}); handling as plaintext/empty`);
+        }
+      }
+      const up = unwrapExtBody(body);
+      extRawShapeLog(body, "uploads");
+      const uploadId = `dsh-ext-${Date.now()}-${randExtToken()}`;
+      const fileName = String(up.file_name || up.filename || up.name || `scan-${Date.now()}`).replace(/[\\/:*?"<>|]/g, "_").slice(0, 120);
+      const ext = String(up.ext || fileName.split(".").pop() || "pdf").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) || "pdf";
+      const entry = {
+        uploadId,
+        at: Date.now(),
+        fileName,
+        ext,
+        md5: String(up.md5 || ""),
+        dir: extUploadDirFor(uploadId),
+        chunks: new Map(),
+        complete: false,
+        fileId: "",
+        bytes: Number(up.size || 0) || 0
+      };
+      extUploads.set(uploadId, entry);
+      pruneExtUploads();
+      try { console.log(`[pdf-bridge] ext-file uploads ok upload_id=${uploadId} file=${fileName} ext=${ext} declaredBytes=${entry.bytes}`); } catch { /* ignore */ }
+      return finishJson(makeEnvelope({
+        upload_id: uploadId,
+        chunk_size: EXT_UPLOAD_CHUNK_SIZE
+      }));
+    }
+
+    /* ---------- 4b. POST /office/v5/ai/ext/file/uploads/parts ---------- */
+    if (pathname === "/office/v5/ai/ext/file/uploads/parts") {
+      const up = unwrapExtBody(body);
+      extRawShapeLog(body, "parts");
+      const uploadId = String(up.upload_id || "");
+      const chunkNumber = Number(up.chunk_number || 0);
+      const entry = extUploads.get(uploadId);
+      if (!entry) {
+        // 旧缓存 upload_id / 未知会话：不崩溃，回成功空包让客户端继续或自行 cancel
+        try { console.log(`[pdf-bridge] ext-file parts: unknown upload_id=${uploadId.slice(0, 40)} chunk=${chunkNumber} -> soft-ok`); } catch { /* ignore */ }
+        return finishJson(makeEnvelope({ chunk_number: chunkNumber }));
+      }
+      const { buf, empty } = decodeExtPartData(up.data);
+      if (!empty) {
+        entry.chunks.set(chunkNumber, buf.length);
+        try { await saveExtChunkFile(entry.dir, chunkNumber, buf); } catch { /* disk full → part will be re-sent */ }
+      } else {
+        try { console.log(`[pdf-bridge] ext-file parts: empty data chunk=${chunkNumber} upload=${uploadId.slice(0, 40)} chunksSoFar=${entry.chunks.size}`); } catch { /* ignore */ }
+      }
+      return finishJson(makeEnvelope({ chunk_number: chunkNumber }));
+    }
+
+    /* ---------- 4c. POST /office/v5/ai/ext/file/uploads/complete ---------- */
+    if (pathname === "/office/v5/ai/ext/file/uploads/complete") {
+      const up = unwrapExtBody(body);
+      extRawShapeLog(body, "complete");
+      const uploadId = String(up.upload_id || "");
+      let entry = extUploads.get(uploadId);
+      if (!entry) {
+        // 客户端可能换了会话（进程内重启等）：按最近一次未完成登记兜底
+        for (const [, e] of extUploads) { if (!e.complete) entry = e; }
+      }
+      if (!entry) {
+        const fileIdOnly = `dsh-file-${Date.now()}-${randExtToken()}`;
+        return finishJson(makeEnvelope({ upload_file_id: fileIdOnly, file_id: fileIdOnly, upload_id: uploadId }));
+      }
+      entry.complete = true;
+      let buf = Buffer.alloc(0);
+      let numbers = [];
+      try {
+        const combined = await combineExtChunks(entry);
+        buf = combined.buf;
+        numbers = combined.numbers;
+      } catch (error) {
+        try { console.log(`[pdf-bridge] ext-file complete: combine failed upload=${entry.uploadId.slice(0, 40)} err=${String(error?.message || error).slice(0, 120)}`); } catch { /* ignore */ }
+      }
+      const isPdf = entry.ext === "pdf" || buf.subarray(0, 5).toString("latin1").startsWith("%PDF-");
+      let extracted = "";
+      let ocr = { text: "", pages: [], langUsed: "", elapsedMs: 0, byOcr: false, truncated: false, error: "" };
+      if (buf.length) {
+        const head = buf.subarray(0, 8).toString("latin1");
+        const binaryImage = head.startsWith("\x89PNG") || head.startsWith("\xff\xd8\xff") || head.startsWith("GIF8");
+        const wantOcr = process.platform === "win32" && process.env.DSH_PDF_LOCAL_OCR !== "0"
+          && ((isPdf && !binaryImage) || binaryImage);
+        const savedPath = entry.dir ? join(entry.dir, `combined.${isPdf ? "pdf" : "dat"}`) : "";
+        try { if (savedPath) await writeFile(savedPath, buf); } catch { /* extraction proceeds on memory buffer */ }
+        extracted = extractTextFromUploadedPayload(buf, isPdf ? "application/pdf" : "application/octet-stream");
+        if (wantOcr && !extracted && savedPath) {
+          ocr = await extractTextByPageWinOcr(savedPath, isPdf && !binaryImage);
+          extracted = ocr.text;
+        } else if (wantOcr && !extracted && !savedPath && binaryImage) {
+          ocr = await extractTextByPageWinOcr(buf, false);
+          extracted = ocr.text;
+        }
+      }
+      const fileId = `dsh-file-${Date.now()}-${randExtToken()}`;
+      entry.fileId = fileId;
+      entry.bytes = buf.length || entry.bytes;
+      recordPdfUpload({ key: `ext-${entry.uploadId}`, at: Date.now(), bytes: entry.bytes, contentType: isPdf ? "application/pdf" : "application/octet-stream", text: extracted, fileId: fileId });
+      extOcrTexts.set(fileId, { text: extracted, uploadId: entry.uploadId, fileName: entry.fileName, at: Date.now(), bytes: entry.bytes });
+      pruneExtUploads();
+      /* stage53 审计：字段行与 stage50 口径一致，另记 kind:"ext-upload"；绝不落全文/密钥/Cookie。 */
+      try {
+        appendPdfOcrLog({
+          at: new Date().toISOString(),
+          key: `ext-${entry.uploadId}`,
+          bytes: entry.bytes,
+          contentType: isPdf ? "application/pdf" : "application/octet-stream",
+          kind: "ext-upload",
+          textLen: extracted.length,
+          byOcr: !!ocr.byOcr,
+          langUsed: ocr.langUsed || "",
+          elapsedMs: ocr.elapsedMs || 0,
+          pages: ocr.pages || [],
+          truncated: !!ocr.truncated,
+          chunks: numbers.length,
+          file_id: fileId,
+          ...(ocr.error ? { error: String(ocr.error).slice(0, 120) } : {})
+        });
+      } catch { /* audit must never break the flow */ }
+      try { console.log(`[pdf-bridge] ext-file complete ok upload=${entry.uploadId.slice(0, 40)} chunks=${numbers.length} bytes=${entry.bytes} textLen=${extracted.length} byOcr=${ocr.byOcr} file_id=${fileId}`); } catch { /* ignore */ }
+      return finishJson(makeEnvelope({
+        upload_file_id: fileId,
+        file_id: fileId,
+        upload_id: entry.uploadId,
+        name: entry.fileName,
+        ext: entry.ext,
+        size: entry.bytes
+      }));
+    }
+
+    /* ---------- 4d. GET /office/v5/ai/ext/file/info ---------- */
+    if (pathname === "/office/v5/ai/ext/file/info") {
+      const reqUrl = new URL(req.url || pathname, `http://${req.headers.host || "127.0.0.1:8788"}`);
+      const fid = String(reqUrl.searchParams.get("upload_file_id") || reqUrl.searchParams.get("file_id") || "");
+      let meta = null;
+      for (const [, e] of extUploads) { if (e.fileId === fid) { meta = e; break; } }
+      return finishJson(makeEnvelope({
+        name: meta?.fileName || "",
+        ext: meta?.ext || "pdf",
+        size: meta?.bytes || 0,
+        url: ""
+      }));
+    }
+
+    /* ---------- 4e. POST /office/v5/ai/ext/file/uploads/cancel ---------- */
+    if (pathname === "/office/v5/ai/ext/file/uploads/cancel") {
+      const up = unwrapExtBody(body);
+      const uploadId = String(up.upload_id || "");
+      const entry = extUploads.get(uploadId);
+      if (entry) {
+        extUploads.delete(uploadId);
+        if (entry.dir) {
+          try { await rm(entry.dir, { recursive: true, force: true }); } catch { /* best-effort */ }
+        }
+      }
+      try { console.log(`[pdf-bridge] ext-file cancel upload=${uploadId.slice(0, 40)} removed=${Boolean(entry)}`); } catch { /* ignore */ }
+      return finishJson(makeEnvelope({}));
+    }
+
+    /* 其它 ext/file 子路径：兼容降级（与旧行为一致） */
+    const fileIdRest = String(body?.file_id || body?.upload_id || `local-pdf-${Date.now()}`);
     return finishJson(makeEnvelope({
-      file_id: fileId,
-      upload_id: fileId,
+      file_id: fileIdRest,
+      upload_id: fileIdRest,
       status: "degraded",
       degraded: true,
-      message: "当前处于本地模型模式，WPS 云端 PDF 文件上传与向量索引已降级；请划选文本或粘贴段落直接使用本地模型"
+      message: `本地网关已接管 ext/file 路径 ${pathname}（兼容响应）`
     }));
   }
 

@@ -1,9 +1,9 @@
 # WPS AI 模型接管（方案 A）— 完整项目文档（优化版）
 
-> 版本：v2.5（2026-12-24 v1.2.3 同步，覆盖 stage42–52；编年原文见 `docs\archive\WPS_AI模型接管_方案A_完整文档_编年版_20261220.md`）
+> 版本：v2.6（2026-12-24 v1.2.4 同步，覆盖 stage42–53；编年原文见 `docs\archive\WPS_AI模型接管_方案A_完整文档_编年版_20261220.md`）
 > 目标宿主：WPS Office 12.1.0.30323 个人版 x64（安装目录 `D:\Users\WPS Office\12.1.0.30323`）
 > 项目目录：`D:\AI agent\WPS AI\dsh-wps-local-ai`
-> 冻结版本：`release\v1.2.3-20261224`（MANIFEST 见目录内；前序快照 `release\v1.2.2-20261223`、`release\v1.2.1-20261223`、`release\v1.2.0-20261222`、`release\v1.1.0-20261221`、`release\v1.0.0-20261220`）
+> 冻结版本：`release\v1.2.4-20261224`（MANIFEST 见目录内；前序快照 `release\v1.2.3-20261224`、`release\v1.2.2-20261223`、`release\v1.2.1-20261223`、`release\v1.2.0-20261222`、`release\v1.1.0-20261221`、`release\v1.0.0-20261220`）
 
 ---
 
@@ -16,7 +16,7 @@
 回复按 WPS 期望的流式格式注回；同时通过 **MCP**（`mcp\wps-ai-mcp.mjs`）让外部 Agent（DSH / WorkBuddy / ZCode 等）
 使用同一能力读写 WPS 文档。
 
-### 0.2 当前状态（2026-12-24 v1.2.3，覆盖 stage42–52）
+### 0.2 当前状态（2026-12-24 v1.2.4，覆盖 stage42–53）
 
 | 项 | 状态 |
 |---|---|
@@ -29,8 +29,8 @@
 | Excel / PPT / PDF 四件套接管（Step 5 / stage38~40） | ✅ `et-bridge.mjs` / `wpp-bridge.mjs`（实机闭环通过）/ `pdf-bridge.mjs` + `stage31_network.js` 增量 shim 与设置浮层挂载 |
 | 回退链路：关网关/卸 hook → 官方 AI 可用 | ✅ 多次实证（不改安装目录/hosts/证书/代理，零 `taskkill`） |
 | 权益桩 / 加密信道 / 证据日志（stage42–47） | ✅ 统一权益桩 `entitlement-stub.mjs`、P0 `personalaibus` 调用方限定改写（`DSH_ENT_REWRITE=0` 可回退）、`/api/v2/*` AES-256-CBC 透明加解密 `v2-crypto.mjs`（`DSH_V2_CRYPTO=0` 可关）、V5 AESGCM 单行紧凑 JSON、脱敏 `gateway_model_calls.jsonl`；Excel 写公式 + PDF 全文总结/划选解释实机闭环 |
-| 稳定性与已知限制 | ✅ 全程 `0xc0000409` 0 次；已知限制：① #8 复制（cowork 宿主限制，已通过右上角设置浮层「复制本次结果」按钮缓解）；② 停止生成时宿主丢弃未完成草稿（DIAG13）；③ 扫描件 OCR 已支持（§7.11，误字率随扫描质量下降）；④ Excel 条件格式已闭环（§7.10），「已完成标记」提示条极短、验收以 COM 为准 |
-| 扫描件原生 UI「全文总结」实机（stage52 定位） | △ 权益链路已通（`kcopilotentrylite` 发起 `wps_pdf_docsummerize` can_use bodyLen=737 经 P0 改写进网关放行；`kpdfaisearch` 的 can_use 实测为 `wps_pdf_smartsearch` 背景调用，与卡点无关）；卡点为 `/office/v5/ai/ext/file/uploads/parts` 云端解析上传模拟缺失（`kaichatclient.DLL` 分片循环、无 `uploads/complete`），流程未达本地 `upload_url_batch → PUT → docsummerize`；真实路径脚本级断言由 `gateway\stage52_docsummerize_ocr_selftest.mjs` 4/4 闭环（§7.12） |
+| 稳定性与已知限制 | ✅ 全程 `0xc0000409` 0 次；已知限制：① #8 复制（cowork 宿主限制，已通过右上角设置浮层「复制本次结果」按钮缓解）；② 停止生成时宿主丢弃未完成草稿（DIAG13）；③ 扫描件 OCR 已支持（§7.11；stage53 起原生 UI 实机闭环，见 §7.13，误字率随扫描质量下降）；④ Excel 条件格式已闭环（§7.10），「已完成标记」提示条极短、验收以 COM 为准 |
+| 扫描件原生 UI「全文总结」实机 | ✅（stage53 闭环，§7.13）：`/office/v5/ai/ext/file/*` 真实本地上传协议（uploads → parts(1p 2 片/2p 3 片，`kaichatclient.DLL` 认 `chunk_size=4MB`) → complete → 本地 OCR → `sessions/create → upload_url_batch → PUT → kdocs_pdf_docsummerize`），1p/2p 实机面板摘要命中夹具正文（`hook\stage53_shots\01/02_*.png`）；`DSH_PDF_EXT_UPLOAD=0` 回退旧 degraded 行为；parts 请求日志按 upload_id+60s 聚合降噪（stage52 遗留 56.36MB/45,634 行已归档 `hook\archive\wps_requests.oversize-20261224.log`）；自测 `gateway\stage53_extfile_upload_selftest.mjs` 6/6 |
 
 ### 0.3 怎么用（安装 / 卸载 / 启停）
 
@@ -664,6 +664,14 @@ gateway\.cache\ai-encryption-key.pem 本地 RSA-2048 密钥
 - **任务 C（脚本级断言）**：新增 `gateway\stage52_docsummerize_ocr_selftest.mjs`（npm check **37 步**）：隔离网关上传自建无文字层扫描 PDF → `byOcr:true`；`POST /office/v5/ai/aigc/completions/compose/kdocs-pdf/kdocs_pdf_docsummerize`（无 inlineText，stream:false）→ 响应含本地模型摘要且 OCR 正文经 `getLatestUploadedPdfText()` 进入 prompt；`gateway_model_calls.jsonl` 出现 `kdocs_pdf_docsummerize` 行（ok=true/degraded=false）；`DSH_PDF_LOCAL_OCR=0` 对照 `byOcr:false/textLen:0` 且 prompt 无 OCR 正文。**4/4 PASSED**。
 - **发布**：`package.json` 1.2.3；快照 `release\v1.2.3-20261224\` 冻结；全量回归 EXIT=0（stage50_ocr 5/5、stage50_gatewaylog、stage52 4/4、stage42 5/5、stage43 7/7、stage46_logging 4/4、stage46_pdf_local 2/2、stage47 4/4、stage49 5/5、stage38 7/7、stage39 8/8、stage40 8/8、stage36_mcp 6/6）；`verify-after-upgrade` `OK=32 RETEST=0 FAIL=0 VERDICT=OK`；status-hook 全绿（7 hook points OK、consistency OK、polluted=0）。详见 `hook\stage50_acceptance.md` §十。
 
+### 7.13 Stage 53（42-K，2026-12-24，v1.2.4）— ext/file 本地上传协议、扫描件原生 UI 实机闭环与日志降噪
+
+- **范围与定位**：v1.2.4 解决 stage52 定位的扫描件「全文总结」卡点——`kaichatclient.DLL` 经 QtPost 走 `/office/v5/ai/ext/file/*` 云端解析上传协议，旧网关 degraded 兜底不被接受 → 分片循环（1p 2528 片/2p 1378 片、无 complete、面板停留「正在解析文章...」）。本阶段把 `gateway\pdf-bridge.mjs` 的 `/office/v5/ai/ext/file/{uploads, uploads/parts, uploads/complete, info, uploads/cancel}` 实现为真实本地协议（登记 `upload_id`/`chunk_size=4194304`、base64 分片落盘 `.cache\pdf-uploads\ext-<id>\`、complete 按序拼接 → 有文字流走 JS 提取/无文字流走 `extractTextByPageWinOcr` → `recordPdfUpload` + `pdf_ocr.log`（`kind:"ext-upload"`）→ 返回 `upload_file_id/file_id`），并让 summarize/docsummerize 分支按 `upload_file_id/file_id` 从本地索引取 OCR 正文（`findPdfTextById`，30min TTL，`getLatestUploadedPdfText` 兜底）。`DSH_PDF_EXT_UPLOAD=0` 一键回退旧 degraded 兜底。
+- **协议实测关键结论（原文见 `hook\stage53_diag_report.md` §二）**：请求 shape 为解密后直出 JSON（`{business_info, ext, file_name, file_scene, md5, session_info, size}`；parts/complete 另带 `chunk_number/data/upload_id`），未出现 event_data 包裹（解析层兼容两种）；**kaichatclient 认 chunk_size**——响应 `chunk_size=4MB` 后 1p 只发 2 片（data base64 长度 5,592,408/1,745,956）、2p 3 片，A4 兜底未触发；complete 后客户端按文本 PDF 同款既有路径 `sessions/create → upload_url_batch → PUT → kdocs_pdf_docsummerize` 出摘要，**无新端点出现**。
+- **实机闭环（本人 Win32 驱动，未让操作者点选）**：1p（`scan_zh_en_1p.pdf`）序列 `can_use → ext/file/uploads → parts×2(聚合 1 条摘要) → complete → sessions/create → upload_url_batch → PUT → kdocs_pdf_docsummerize ms=11433 ok=true replyLen=654`，面板摘要命中「深水科技公司 2026 年度本地 AI 测试报告 / local-first AI gateway / 隐私保护」（`hook\stage53_shots\01_scan_1p_summary.png`；ext-upload 行 `textLen=248 byOcr=true elapsedMs=2054 chunks=2`）；2p（`scan_zh_en_2p.pdf`）逐页摘要命中「隐私保护与离线部署策略 / 127.0.0.1 本地网关」（`02_scan_2p_summary.png`；`textLen=489 pages=[248,239] chunks=3`、docsummerize `ms=17501 replyLen=1297`）。回退对照：`DSH_PDF_EXT_UPLOAD=0` + hook 挂接下点击 → `can_use×1 → uploads×1(degraded) → 无后续`，面板「服务器异常」（`03_rollback_upload_off.png`；watchdog 抢重启轮次现象已在 diag_report §五如实作废）；文本 PDF 冒烟 `hook\stage47_test.pdf` 正常（`04_text_pdf_regression.png`）。
+- **日志降噪（server.mjs）**：`/office/v5/ai/ext/file/uploads/parts` 按 upload_id + 60s 窗口聚合为 1 条摘要（`aggregated:true, parts_count, bytes_total, first_at/last_at`；`DSH_PARTS_AGG_WINDOW_MS` 可调；SIGINT/SIGTERM 冲刷）；一轮实机 jsonl 从 stage52 的 ~5057 行降至 **14 行**；stage52 遗留 56.36MB/45,634 行（parts 22,410）归档 `hook\archive\wps_requests.oversize-20261224.log`（证据未删）。
+- **回归与发布**：新增 `gateway\stage53_extfile_upload_selftest.mjs` 6/6（uploads 契约/parts+complete+OCR 日志/file_id 进 prompt/100 次 parts→≤2 条日志/`DSH_PDF_LOCAL_OCR=0` 对照/`DSH_PDF_EXT_UPLOAD=0` 对照）；`package.json` 1.2.4（check **38 步**）；全量回归 EXIT=0（stage50_ocr 5/5、stage50_gatewaylog、stage52 4/4、stage53 6/6、stage42 5/5、stage43 7/7、stage46_logging 4/4、stage46_pdf_local 2/2、stage47 4/4、stage49 5/5、stage38 7/7、stage39 8/8、stage40 8/8、stage36_mcp 6/6；stage40 [5/8] 断言随行为变更同步）；`verify-after-upgrade` `OK=32 RETEST=0 FAIL=0 VERDICT=OK`；status-hook 全绿。快照 `release\v1.2.4-20261224\` 冻结（MANIFEST 单反斜杠路径，禁止文件 0，快照内 node --check 0 失败）。详见 `hook\stage53_acceptance.md`、`hook\stage53_diag_report.md`。
+
 ---
 
 ## 8. 运维与排障
@@ -708,7 +716,8 @@ dsh-wps-local-ai\
 ├─ mcp\                         wps-ai-mcp.mjs（v0.2.0，15 工具）+ stage36_mcp_selftest.mjs + README.md
 ├─ addins\wps|et|wpp|shared\    加载项（旧 DSH AI 侧边栏方案；默认不注册，仅 --with-addins 启用）
 ├─ hook\                        全部 hook/探针/自动化脚本 + stage24..40 验收 + selfcheck/watchdog 文件
-├─ release\v1.2.3-20261224\     v1.2.3 冻结快照（docs/gateway/hook/mcp/scripts + MANIFEST.md，当前发布）
+├─ release\v1.2.4-20261224\     v1.2.4 冻结快照（docs/gateway/hook/mcp/scripts + MANIFEST.md，当前发布）
+├─ release\v1.2.3-20261224\     v1.2.3 冻结快照（历史保留）
 ├─ release\v1.2.2-20261223\     v1.2.2 历史快照 + MANIFEST.md
 ├─ release\v1.2.1-20261223\     v1.2.1 历史快照 + MANIFEST.md
 ├─ release\v1.2.0-20261222\     v1.2.0 历史快照 + MANIFEST.md

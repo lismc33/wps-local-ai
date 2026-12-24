@@ -279,9 +279,13 @@ async function main() {
     assert.ok(cloudFrames[cloudFrames.length - 1].data.message_data.content.full.includes("file_id"));
     assert.equal(mock.state.calls, callsBeforeCloud, "cloud-only file_id should degrade without wasting upstream call");
 
+    /* stage53：ext/file uploads 已从 degraded 兜底升级为真实本地上传协议（upload_id + chunk_size）；
+     * 旧 degraded 行为断言移至 gateway\stage53_extfile_upload_selftest.mjs [6/6]（DSH_PDF_EXT_UPLOAD=0 对照）。 */
     const uploadRes = await reqRaw(gwUrl, "/office/v5/ai/ext/file/uploads", { body: { file_name: "demo.pdf" } });
     assert.equal(uploadRes.json?.code, 0);
-    assert.equal(uploadRes.json?.data?.degraded, true);
+    assert.ok(uploadRes.json?.data?.upload_id, "stage53 ext upload must return upload_id");
+    assert.equal(uploadRes.json?.data?.chunk_size, 4194304, "stage53 ext upload must advertise 4MB chunk_size");
+    assert.equal(uploadRes.json?.data?.degraded, undefined, "stage53 ext upload is a real local implementation, not degraded");
 
     const quoteCloud = await reqRaw(gwUrl, "/office/v5/ai/generator/document/quote/gen", { body: { file_id: "cloud-file-998877" } });
     assert.equal(quoteCloud.json?.code, 0);
