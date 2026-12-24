@@ -1,4 +1,4 @@
-# dsh-wps-local-ai v1.2.5 冻结快照 MANIFEST
+# wps-local-ai v1.2.5 冻结快照 MANIFEST
 
 - 冻结时间：2026-12-24 13:26（本地时间）；基线：stage54（42-L，v1.2.5）收尾清理——README/docs 版本口径修正 + parts 聚合 upload_id=unknown 已知小项入 README 已知限制；**零行为代码改动**
 - 快照文件数：**112**（交付文件 111 + 本 MANIFEST）

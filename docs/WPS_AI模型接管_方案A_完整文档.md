@@ -2,7 +2,7 @@
 
 > 版本：v2.6（2026-12-24 v1.2.5 同步，覆盖 stage42–53；编年原文见 `docs\archive\WPS_AI模型接管_方案A_完整文档_编年版_20261220.md`）
 > 目标宿主：WPS Office 12.1.0.30323 个人版 x64（安装目录 `D:\Users\WPS Office\12.1.0.30323`）
-> 项目目录：`D:\AI agent\WPS AI\dsh-wps-local-ai`
+> 项目目录：`D:\AI agent\WPS AI\wps-local-ai`
 > 冻结版本：`release\v1.2.5-20261224`（MANIFEST 见目录内；前序快照 `release\v1.2.4-20261224`、`release\v1.2.3-20261224`、`release\v1.2.2-20261223`、`release\v1.2.1-20261223`、`release\v1.2.0-20261222`、`release\v1.1.0-20261221`、`release\v1.0.0-20261220`）
 
 ---
@@ -500,7 +500,7 @@ gateway\.cache\ai-encryption-key.pem 本地 RSA-2048 密钥
   - 心跳文件 `hook\hook_watchdog.heartbeat` 增补 `wpsRunning`、`mode` 并修复 PS 5.1 单元素数组解包问题，准确回填 `runnerPid`（无 runner 时为 `0`）；`$node` 改为基于 `$root` 的相对路径；
 - ✅ **runner 无 WPS 宽限退出（已完成）**：`wps_ai_hook.py` 新增 `--idle-exit-seconds`（默认 `60`，`0` 禁用），连续无存活 `wps.exe` 达宽限后优雅退出（不写 `hook.stop` 不杀 watchdog），在 `hook_runner.exit.log` 记 `idle-no-wps`，清理 `hook.pid` 并刷新 `selfcheck.json`；
 - ✅ **待机态识别（已完成）**：`/api/hook-status` 与 `status-hook.ps1` 在 `mode="idle-no-wps"` 且无存活 `wps.exe` 时识别为正常门控待机（`standby: true`、`warnings: []`），有 WPS 但无 runner 仍保持黄色告警；验收见 `hook\stage34_acceptance.md`；
-- ✅ **用户级开机自启快捷方式（已完成，stage37，2026-12-21）**：通过 `install.bat` / `scripts\setup-portable.ps1` 可在用户级启动目录（`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\DSH-WPS-Local-AI.lnk`，无需管理员权限、不注册 `schtasks`）创建自启快捷方式，调用 `scripts\autostart-launcher.ps1` 静默保活网关与 WPS 门控 watchdog；`install.bat uninstall` 自动清除该快捷方式。
+- ✅ **用户级开机自启快捷方式（已完成，stage37，2026-12-21）**：通过 `install.bat` / `scripts\setup-portable.ps1` 可在用户级启动目录（`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\WPS-Local-AI.lnk`，无需管理员权限、不注册 `schtasks`）创建自启快捷方式，调用 `scripts\autostart-launcher.ps1` 静默保活网关与 WPS 门控 watchdog；`install.bat uninstall` 自动清除该快捷方式。
 
 ### 7.2 P0 · 设置入口（只存在于原生 WPS AI 界面）— ✅ 已完成（stage35，2026-12-21）
 
@@ -526,7 +526,7 @@ gateway\.cache\ai-encryption-key.pem 本地 RSA-2048 密钥
 
 - ✅ **零系统环境依赖**：优先探测项目自带便携 `runtime\node.exe`（win-x64）与 `runtime\python\python.exe` + `runtime\python312`（Frida），缺失时回退 `PATH`；
 - ✅ **重构入口与核心脚本（严格 ASCII-only）**：`install.bat` 透传参数至 `scripts\setup-portable.ps1`，支持：
-  - `install.bat`（交互式便携安装：初始化 `gateway\config.json`、隐式脱敏配置 API Base URL / Key / Model 并原子落盘、启动网关与 WPS 门控 watchdog、询问创建用户级 Startup 快捷方式 `DSH-WPS-Local-AI.lnk` 指向 `scripts\autostart-launcher.ps1`、打印便携 `mcpServers` JSON）；
+  - `install.bat`（交互式便携安装：初始化 `gateway\config.json`、隐式脱敏配置 API Base URL / Key / Model 并原子落盘、启动网关与 WPS 门控 watchdog、询问创建用户级 Startup 快捷方式 `WPS-Local-AI.lnk` 指向 `scripts\autostart-launcher.ps1`、打印便携 `mcpServers` JSON）；
   - **默认不注册旧 `addins\*` 侧边栏**（仅显式传入 `--with-addins` 时才调用 `scripts\install-wps-addins.ps1`）；
   - **缺 Python/Frida 自动优雅降级**：不中断安装，明确提示 `[WARN] Python/Frida unavailable -> Native WPS AI panel hook skipped; Gateway + MCP mode is ready.`，网关与 MCP 仍正常就绪；
   - `install.bat uninstall`（完整卸载：通过 `hook\stop-hook.ps1` 优雅卸 hook 零 `taskkill`、仅停本项目端口网关、删除 Startup 快捷方式、清理旧加载项注册、保留 `gateway\config.json` 并提示恢复官方 AI）；
@@ -709,7 +709,7 @@ powershell -File hook\status-hook.ps1   :: status 的实现
 ## 9. 资产索引（全部在项目目录）
 
 ```
-dsh-wps-local-ai\
+wps-local-ai\
 ├─ README.md                    一页说明（能力/启停/排查/限制）
 ├─ install.bat                  便携一键安装/卸载入口（严格 ASCII-only，转发至 scripts\setup-portable.ps1）
 ├─ scripts\                     setup-portable.ps1（安装/降级/卸载核心）  autostart-launcher.ps1（用户级 Startup 静默启动器）  stage37_install_selftest.ps1（PATH 隔离 3 场景验收）  install/uninstall-wps-addins.ps1

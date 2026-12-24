@@ -178,7 +178,7 @@ VERDICT: OK
 [status] hook processes: 1 pids=14788
 [status] watchdog processes: 1 pids=14360
 [status] watchdog heartbeat: pid=14360 age=5s alive=True mode=active wpsRunning=True runnerPid=14788
-[status] last runner exit: 2026-12-23 08:39:03 exit reason=graceful stop file: D:\AI agent\WPS AI\dsh-wps-local-ai\hook\hook.stop
+[status] last runner exit: 2026-12-23 08:39:03 exit reason=graceful stop file: D:\AI agent\WPS AI\wps-local-ai\hook\hook.stop
 [status] attached WPS: 16268:stage24_rewrite_16268.log, 1768:stage24_rewrite_1768.log, 6648:stage24_rewrite_6648.log, 8372:stage24_rewrite_8372.log, 9572:stage24_rewrite_9572.log, 12548:stage24_rewrite_12548.log, 14988:stage24_rewrite_14988.log, 15052:stage24_rewrite_15052.log, 1624:stage24_rewrite_1624.log
 [status] P0 hits: 578   P1 hits: 0   P2 hits: 0   non-whitelist polluted: 0   P2 polluted: 0
 [status] P2 blocked: 1   P2 polluted: 0

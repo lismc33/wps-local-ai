@@ -59,8 +59,8 @@
 {
   "mcpServers": {
     "wps-ai": {
-      "command": "D:\\AI agent\\WPS AI\\dsh-wps-local-ai\\runtime\\node.exe",
-      "args": ["D:\\AI agent\\WPS AI\\dsh-wps-local-ai\\mcp\\wps-ai-mcp.mjs"],
+      "command": "D:\\AI agent\\WPS AI\\wps-local-ai\\runtime\\node.exe",
+      "args": ["D:\\AI agent\\WPS AI\\wps-local-ai\\mcp\\wps-ai-mcp.mjs"],
       "env": {
         "WPS_AI_GATEWAY": "http://127.0.0.1:8788"
       }
@@ -108,6 +108,6 @@ DSH 通过 `~/.dsh/tool-manager.json` 或对应版本的 MCP 配置登记，填�
 ### 5.2 旧版直连探测脚本（连接正在运行的 8788 网关）
 
 ```powershell
-$env:PYTHONPATH='D:\AI agent\WPS AI\dsh-wps-local-ai\runtime\python312'
+$env:PYTHONPATH='D:\AI agent\WPS AI\wps-local-ai\runtime\python312'
 & "$env:APPDATA\uv\python\cpython-3.12.14-windows-x86_64-none\python.exe" hook\stage32_mcp_probe.py
 ```

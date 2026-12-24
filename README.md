@@ -1,4 +1,4 @@
-# dsh-wps-local-ai — WPS AI 模型接管（方案 A）v1.2.5（2026-12-24，覆盖 stage42–53）
+# wps-local-ai — WPS AI 模型接管（方案 A）v1.2.5（2026-12-24，覆盖 stage42–53）
 
 **换脑不换脸**：保留 WPS 12.1.0.30323 原生 AI 界面（Word 帮我写 / 历史会话 / Excel 表格 AI / PPT 演示 AI / PDF AI），把背后的模型调用替换为本机 OpenAI 兼容 API，并在原生面板内置 `⚙ 本地模型` 设置浮层（热重载）；同一能力通过独立 MCP v0.2.0 暴露给 DSH / WorkBuddy / ZCode，并提供无环境便携一键安装与卸载。
 完整设计文档：`docs\WPS_AI模型接管_方案A_完整文档.md`；各阶段验收：`hook\stageNN_*acceptance.md`（v1.1.0 收官验收：`hook\stage41_release_v1.1.0_acceptance.md`；stage42 权益桩：`hook\stage42_acceptance.md`；stage43：`hook\stage43_acceptance.md`；stage44：`hook\stage44_acceptance.md`；stage45：`hook\stage45_acceptance.md`；stage46：`hook\stage46_acceptance.md`；stage47：`hook\stage47_acceptance.md`；stage48（v1.2.0 发布验收）：`hook\stage48_acceptance.md`；stage49（v1.2.1 条件格式闭环）：`hook\stage49_acceptance.md`；stage50–52（v1.2.2/v1.2.3 扫描件 OCR 与原生 UI 定位）：`hook\stage50_acceptance.md` §九/§十；stage53（v1.2.4 扫描件 ext/file 本地上传协议实机闭环）：`hook\stage53_acceptance.md`；**stage54（v1.2.5 收尾清理）：`hook\stage53_acceptance.md` §九**）；冻结快照：`release\v1.2.5-20261224\MANIFEST.md`（历史：`release\v1.2.4-20261224\`、`release\v1.2.3-20261224\`、`release\v1.2.2-20261223\`、`release\v1.2.1-20261223\`、`release\v1.2.0-20261222\`、`release\v1.1.0-20261221\`、`release\v1.0.0-20261220\`）。
@@ -53,7 +53,7 @@ hook\start-hook.bat stop      :: 优雅卸载：逐 pid script.unload → sessio
 ```
 
 > **无 Python/Frida 办公电脑自动降级**：`install.bat` 与 `hook\start-hook.bat start` 在检测不到 Python 或 Frida 时不会报错中断，自动跳过原生面板 Hook 并明示进入 **Gateway + MCP 模式**，外部 Agent 仍可通过 `mcp\wps-ai-mcp.mjs` 完整操作 WPS 文档与本地模型。
-> **开机自启（无需管理员权限）**：安装时询问是否在用户级启动目录（`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`）创建 `DSH-WPS-Local-AI.lnk`（调用 `scripts\autostart-launcher.ps1`），全程不注册 `schtasks`。
+> **开机自启（无需管理员权限）**：安装时询问是否在用户级启动目录（`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`）创建 `WPS-Local-AI.lnk`（调用 `scripts\autostart-launcher.ps1`），全程不注册 `schtasks`。
 
 健康检查：`http://127.0.0.1:8788/api/health`、`/api/status`、`/api/hook-status`（含 `standby`、`mode`、`wpsRunning`、`consistency` 与 `watchdogHeartbeat`）、`/api/config`（脱敏读取/热重载更新，绝不返回明文 `apiKey`）。
 **本地模型热重载设置（stage35）**：打开 WPS 原生 AI 面板（「帮我写」或「历史会话」侧栏）后，右上角会自动挂载 `⚙ 本地模型` 悬浮按钮，可直接在面板内修改 Base URL / API Key / 模型名 / Temperature、测试连接并拉取模型列表、一键复制 MCP `mcpServers` 配置及查看 Hook 运行状态；点击「保存并立即生效」后原子写入 `gateway\config.json` 并原地热重载内存配置，无需重启网关或 WPS。

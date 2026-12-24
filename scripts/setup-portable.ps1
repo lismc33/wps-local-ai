@@ -1,4 +1,4 @@
-# setup-portable.ps1 - Portable installer and uninstaller for DSH WPS Local AI.
+# setup-portable.ps1 - Portable installer and uninstaller for WPS Local AI.
 # Strictly ASCII-only for Windows PowerShell 5.1 compatibility across all code pages.
 param(
   [Parameter(ValueFromRemainingArguments = $true)]
@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $hookDir = Join-Path $root 'hook'
-$shortcutName = 'DSH-WPS-Local-AI.lnk'
+$shortcutName = 'WPS-Local-AI.lnk'
 
 # ---- parse CLI flags ----
 $mode = 'install'
@@ -212,7 +212,7 @@ function Escape-JsonString([string]$s) {
 # ===================== UNINSTALL =====================
 if ($mode -eq 'uninstall') {
   Write-Output '=================================================='
-  Write-Output ' DSH WPS Local AI - Portable Uninstall'
+  Write-Output ' WPS Local AI - Portable Uninstall'
   Write-Output '=================================================='
 
   $gwPort = Get-EffectivePort $effectiveConfigPath $portOverride
@@ -271,7 +271,7 @@ if ($mode -eq 'uninstall') {
 
 # ===================== INSTALL =====================
 Write-Output '=================================================='
-Write-Output ' DSH WPS Local AI - Portable Setup (Step 4)'
+Write-Output ' WPS Local AI - Portable Setup (Step 4)'
 Write-Output '=================================================='
 Write-Output ('Root   : {0}' -f $root)
 
@@ -460,7 +460,7 @@ if ($createShortcut) {
   $sc.Arguments = ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}"' -f $launcher)
   $sc.WorkingDirectory = $root
   $sc.WindowStyle = 7
-  $sc.Description = 'DSH WPS Local AI (Gateway + WPS-gated Watchdog)'
+  $sc.Description = 'WPS Local AI (Gateway + WPS-gated Watchdog)'
   $sc.Save()
   Write-Output ('[5/6] Created Startup shortcut: {0}' -f $lnkPath)
 } else {

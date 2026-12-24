@@ -52,7 +52,7 @@
 | 测试 | EXIT | 原文摘要 |
 |---|---|---|
 | `gateway\stage50_ocr_selftest.mjs` | 0 | `[1/5] extract-winocr.ps1 direct run OK (langUsed=zh-Hans-CN chars=146)`；`[2/5] image upload OCR OK (textLen=146 ...)`；`[3/5] scanned pdf OCR OK (textLen=147 pages=[{"page":1,"chars":147}] ...)`；`[4/5] OCR text reached local model prompt OK`；`[5/5] pdf_ocr.log redaction OK` → `ALL 5/5 STAGE50 OCR SELFTESTS PASSED` |
-| `gateway\stage50_gatewaylog_selftest.mjs` | 0 | `[gwlog] lines=2 first=[2026-12-23T15:58:21.592Z] [dsh-wps-local-ai] listening http://127.0.0.1:53438` → `STAGE50 GATEWAY-LOG MIRROR TEST PASSED` |
+| `gateway\stage50_gatewaylog_selftest.mjs` | 0 | `[gwlog] lines=2 first=[2026-12-23T15:58:21.592Z] [wps-local-ai] listening http://127.0.0.1:53438` → `STAGE50 GATEWAY-LOG MIRROR TEST PASSED` |
 | `gateway\stage42_entitlement_selftest.mjs` | 0 | `ALL 5/5 STAGE42 ENTITLEMENT STUB SELFTESTS PASSED (stub OFF fallback verified)` |
 | `gateway\stage43_shim_selftest.mjs` | 0 | `ALL 7/7 STAGE43 WEBVIEW SHIM SELFTESTS PASSED` |
 | `gateway\stage38_excel_selftest.mjs` | 0 | `[7/7] Upstream failure graceful degradation OK. ALL CHECKS PASSED!` |

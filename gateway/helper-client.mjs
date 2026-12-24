@@ -26,7 +26,7 @@ function frameworkDir() {
 }
 
 function cacheRoot() {
-  const configured = process.env.DSH_WPS_LOCAL_AI_CACHE;
+  const configured = process.env.WPS_LOCAL_AI_CACHE;
   if (configured) return configured;
   return join(fileURLToPath(new URL("..", import.meta.url)), ".cache", "helper");
 }

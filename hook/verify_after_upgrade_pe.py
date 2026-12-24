@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""verify_after_upgrade_pe.py - static hook-point verifier for dsh-wps-local-ai (stage33).
+"""verify_after_upgrade_pe.py - static hook-point verifier for wps-local-ai (stage33).
 
 Reads the installed WPS binaries (NEVER modifies them) and reports, for every hook point the
 runtime relies on, whether it still resolves. Pure pefile; no Frida, no process injection.

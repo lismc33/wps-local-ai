@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $installBat = Join-Path $root 'install.bat'
 $realConfig = Join-Path $root 'gateway\config.json'
-$realStartupLnk = Join-Path (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup') 'DSH-WPS-Local-AI.lnk'
+$realStartupLnk = Join-Path (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup') 'WPS-Local-AI.lnk'
 $realPublishXml = Join-Path $env:APPDATA 'kingsoft\wps\jsaddons\publish.xml'
 
 function Get-FileHashOrNull([string]$p) {
@@ -85,7 +85,7 @@ try {
   Assert-True ($r1.Stdout -match 'mcp\\\\wps-ai-mcp\.mjs') 'Scenario 1 mcpServers output missing mcp\\wps-ai-mcp.mjs'
   Assert-True ($r1.Stdout -match 'Legacy WPS add-in sidebar skipped') 'Scenario 1 did not skip legacy addins'
 
-  $lnk1 = Join-Path $tmpStartup1 'DSH-WPS-Local-AI.lnk'
+  $lnk1 = Join-Path $tmpStartup1 'WPS-Local-AI.lnk'
   Assert-True (Test-Path -LiteralPath $lnk1) 'Scenario 1 Startup shortcut not created'
   $wsh = New-Object -ComObject WScript.Shell
   $sc = $wsh.CreateShortcut($lnk1)

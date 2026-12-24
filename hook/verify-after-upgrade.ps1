@@ -1,4 +1,4 @@
-# verify-after-upgrade.ps1 - post-upgrade verifier for dsh-wps-local-ai (stage33, ASCII-only).
+# verify-after-upgrade.ps1 - post-upgrade verifier for wps-local-ai (stage33, ASCII-only).
 # Run after any WPS update. Produces a three-state report per hook point / endpoint:
 #   OK      - still resolves (export present / RVA inside an executable section / endpoint answers)
 #   RETEST  - cannot decide statically or module optional; re-run the named probe
@@ -7,7 +7,7 @@
 param(
   [string]$WpsRoot = 'D:\Users\WPS Office\12.1.0.30323',
   [string]$Gateway = 'http://127.0.0.1:8788',
-  [string]$Py = 'D:\AI agent\WPS AI\dsh-wps-local-ai\\runtime\\static-python\\python.exe',
+  [string]$Py = 'D:\AI agent\WPS AI\wps-local-ai\\runtime\\static-python\\python.exe',
   [string]$ReportPath = (Join-Path $env:TEMP 'dsh-verify-after-upgrade.json')
 )
 $ErrorActionPreference = 'Continue'
@@ -27,7 +27,7 @@ function Row([string]$status, [string]$id, [string]$detail) {
   return [pscustomobject]@{ Status = $status; Id = $id; Detail = $detail }
 }
 
-Write-Host ("=== dsh-wps-local-ai verify-after-upgrade  WPS root: {0} ===" -f $WpsRoot) -ForegroundColor Cyan
+Write-Host ("=== wps-local-ai verify-after-upgrade  WPS root: {0} ===" -f $WpsRoot) -ForegroundColor Cyan
 $rows = @()
 
 # ---- 1. static PE check (exports / RVAs) ----

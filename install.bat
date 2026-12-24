@@ -1,5 +1,5 @@
 @echo off
-rem install.bat - Portable installer / uninstaller entry for DSH WPS Local AI.
+rem install.bat - Portable installer / uninstaller entry for WPS Local AI.
 rem Strictly ASCII-only for Windows PowerShell 5.1 / multi-codepage compatibility.
 setlocal
 set "ROOT=%~dp0"

@@ -68,7 +68,7 @@ hook\status-hook.ps1: parseErrors=0 nonAsciiBytes=0
 - 启动 `hook\hook_watchdog.ps1 -IntervalSeconds 5`（此时 `wps.exe` 数为 0）：
   - 心跳：`{"pid":20652,"tsUtc":"2026-12-20T23:35:33.1457620Z","runnerPid":0,"wpsRunning":false,"mode":"idle-no-wps","interval":5}`
   - 存活 runner 数：`0`（未拉起）
-  - 网关 `/api/health`：`{"ok": true, "product": "dsh-wps-local-ai", "version": "0.1.0"}`（无 WPS 时网关仍被自动拉起并健康）
+  - 网关 `/api/health`：`{"ok": true, "product": "wps-local-ai", "version": "0.1.0"}`（无 WPS 时网关仍被自动拉起并健康）
 - 运行 `python hook\wps_ai_hook.py --idle-exit-seconds 5`：
   - `runner_exit_code=0`，约 5.1s 后优雅退出
   - `hook.pid` 已清理（`False`），`hook.stop` 未生成（`False`）
@@ -113,5 +113,5 @@ hook\status-hook.ps1: parseErrors=0 nonAsciiBytes=0
   stop_exit_code=0
   ```
 - 等待 8s 后复查：`runnerCount=0 watchdogCount=0 hbExists=False pidExists=False stopExists=False`（未复活）。
-- `hook_runner.exit.log` 末行：`2026-12-21 07:39:40 exit reason=graceful stop file: D:\AI agent\WPS AI\dsh-wps-local-ai\hook\hook.stop`。
+- `hook_runner.exit.log` 末行：`2026-12-21 07:39:40 exit reason=graceful stop file: D:\AI agent\WPS AI\wps-local-ai\hook\hook.stop`。
 - 验收全程零 `taskkill`，测试 WPS 窗口通过 `CloseMainWindow()` 优雅关闭，未触碰 WPS 安装目录及 `cowork_ws.jsonl` / `wps_requests.jsonl`。

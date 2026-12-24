@@ -1,4 +1,4 @@
-# autostart-launcher.ps1 - Silent user-level Startup launcher for DSH WPS Local AI.
+# autostart-launcher.ps1 - Silent user-level Startup launcher for WPS Local AI.
 # Strictly ASCII-only. Ensures Gateway is up, and launches WPS-gated watchdog if Python+Frida is available.
 param(
   [string]$ConfigPath = '',

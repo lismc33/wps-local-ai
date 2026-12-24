@@ -1850,7 +1850,7 @@ const server = http.createServer(async (req, res) => {
   ) {
     return await apiWpsCompose(req, res);
   }
-  if (pathname === "/api/health") return sendJson(res, 200, { ok: true, product: "dsh-wps-local-ai", version: "0.1.0" });
+  if (pathname === "/api/health") return sendJson(res, 200, { ok: true, product: "wps-local-ai", version: "0.1.0" });
     if (pathname === "/api/models" && req.method === "GET") {
       const profiles = config.modelProfiles || {};
       return sendJson(res, 200, {
@@ -1931,21 +1931,21 @@ server.on("error", (err) => {
     fetch(`http://127.0.0.1:${port}/api/health`)
       .then((r) => r.json())
       .then((j) => {
-        if (j && j.product === "dsh-wps-local-ai") {
-          console.log(`[dsh-wps-local-ai] gateway already running on :${port} — reusing, exit(0)`);
+        if (j && j.product === "wps-local-ai") {
+          console.log(`[wps-local-ai] gateway already running on :${port} — reusing, exit(0)`);
           process.exit(0);
         } else {
-          console.error(`[dsh-wps-local-ai] port :${port} occupied by other service — exit(2). 换端口: set GATEWAY_PORT=<p> 后重启`);
+          console.error(`[wps-local-ai] port :${port} occupied by other service — exit(2). 换端口: set GATEWAY_PORT=<p> 后重启`);
           process.exit(2);
         }
       })
       .catch(() => {
-        console.error(`[dsh-wps-local-ai] port :${port} occupied, probe failed — exit(2)`);
+        console.error(`[wps-local-ai] port :${port} occupied, probe failed — exit(2)`);
         process.exit(2);
       });
     return;
   }
-  console.error(`[dsh-wps-local-ai] server error: ${err && err.message}`);
+  console.error(`[wps-local-ai] server error: ${err && err.message}`);
 });
 
 /* stage29 诊断：记录裸连接 / 协议错误 / 100-continue，用于判断宿主 httpRequest 是否连到了网关
@@ -1973,8 +1973,8 @@ server.on("checkContinue", (req, res) => {
 });
 
 server.listen(port, host, () => {
-  console.log(`[dsh-wps-local-ai] listening http://${host}:${port}`);
-  console.log(`[dsh-wps-local-ai] WPS base: http://${host}:${port}/addins/wps/`);
+  console.log(`[wps-local-ai] listening http://${host}:${port}`);
+  console.log(`[wps-local-ai] WPS base: http://${host}:${port}/addins/wps/`);
 });
 
 /* 关停时把历史库刷盘（Ctrl+C / SIGTERM），避免防抖窗口内的最后一轮丢失；stage53 同时冲刷 parts 聚合摘要。 */

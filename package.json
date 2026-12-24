@@ -1,5 +1,5 @@
 {
-  "name": "dsh-wps-local-ai",
+  "name": "wps-local-ai",
   "version": "1.2.5",
   "private": true,
   "type": "module",
