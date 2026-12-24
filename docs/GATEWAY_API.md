@@ -109,7 +109,11 @@ curl -X POST http://127.0.0.1:8788/api/config \
 
 ### 2.7 `GET /api/ui/settings-overlay.js`
 
-返回 `gateway/settings-overlay.js`（`text/javascript`，`cache-control: no-store`），由 `stage31_network.js` 注入到原生 WPS AI 面板。
+返回 `gateway/settings-overlay.js`（`text/javascript`，`cache-control: no-store`），由 `stage31_network.js` 注入到原生 WPS AI 面板（白名单含 `lingxi.wps.cn`、`aippt.wps.cn` 及 Word/Excel/PPT/PDF 原生面板页）。挂载后在面板顶部显示 `⚙ API 设置：<模型名>` 提示条、右下角显示蓝色 `⚙ API 设置` 按钮，点击打开设置浮层。
+
+### 2.7b `GET /api/ui/config`
+
+返回 `gateway/config-ui.html`（`text/html; charset=utf-8`，`cache-control: no-store`）——独立的本地模型 API 设置页（仅回环可访问），复用 `GET /api/config`、`POST /api/config`、`POST /api/config/test`、`GET /api/hook-status`；可用浏览器直接打开，或运行 `scripts\open-model-settings.cmd`。
 
 ### 2.8 `GET /api/status`
 

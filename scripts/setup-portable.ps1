@@ -292,13 +292,11 @@ if ($hookAvailable) {
   Write-Output '[WARN] Python/Frida unavailable -> Native WPS AI panel hook skipped; Gateway + MCP mode is ready.'
 }
 
-# 2. Legacy add-ins (skipped by default)
+# 2. Legacy add-ins (removed since stage55; kept as deprecated no-op)
 if ($withAddins) {
-  Write-Output '[2/6] Registering legacy WPS DSH AI add-in sidebar (--with-addins)...'
-  $instAddins = Join-Path $root 'scripts\install-wps-addins.ps1'
-  & $instAddins
+  Write-Output '[2/6] [DEPRECATED] --with-addins is no longer supported: legacy DSH AI sidebar was removed (stage55). Use the native WPS AI panel entry or http://127.0.0.1:8788/api/ui/config instead.'
 } else {
-  Write-Output '[2/6] Legacy WPS add-in sidebar skipped (default; pass --with-addins if needed).'
+  Write-Output '[2/6] Legacy WPS add-in sidebar skipped (default; removed since stage55).'
 }
 
 # 3. Config initialization and optional interactive model setup

@@ -3,6 +3,21 @@
 > 版本号与 GitHub Releases / `release/v*/MANIFEST.md` 一一对应；每版冻结快照见主工作区 `release/` 目录。
 > 详细阶段验收：`hook/stageNN_acceptance.md`；设计演进：`docs/WPS_AI模型接管_方案A_完整文档.md` §7.9–§7.13。
 
+## [未发布] — stage55（2026-12-24）
+
+### 新增 / 改进
+- **移除旧版「DSH AI」Ribbon 加载项**：清理 `%APPDATA%\kingsoft\wps\jsaddons\publish.xml` 中三条 `dsh-local-ai-wps/et/wpp` 登记（备份 `publish.xml.bak-dsh55`）；`addins\` 归档至 `legacy\addins-20261224\`，`/addins/*` 返回 404；`install.bat --with-addins` 标记 deprecated。
+- **原生面板 API 设置入口重做**（`gateway/settings-overlay.js`）：面板顶部新增蓝色提示条 `⚙ API 设置：<模型名>`（未配置时橙色提醒 `⚠ 尚未配置本地模型 API — 点此设置`，可关闭），右下角新增蓝色 `⚙ API 设置` 按钮；修复原右上角小按钮与原生标题栏图标重叠、不易发现的问题。
+- **注入白名单扩展**（`hook/stage31_network.js`）：新增 `https://lingxi.wps.cn/*`（右侧「WPS AI 帮你创作」面板）与 `https://aippt.wps.cn/*`；连同原有白名单，Word / Excel（ketaitoolbox、ketaidataanalysis、ketaiconditionalformat）/ PPT（kwppcopilot、kwebwppaioutline、kwppaiquoteppt、kaiwpp）/ PDF 面板均有入口。
+- **独立设置页** `gateway/config-ui.html`（`GET /api/ui/config`，仅回环）：读取脱敏配置、保存热重载、测试连接、拉取模型列表、复制 MCP 配置、运行状态摘要；`scripts/open-model-settings.cmd` 一键打开。
+- 自测：`npm run check` EXIT=0；`stage35_config_selftest` 9/9；`stage43_shim_selftest` 7/7；loader 白名单单测覆盖 lingxi/aippt/Excel/PPT/Word/无关页面。
+
+### 说明
+- `publish.xml` 清理后需**重启 WPS** 才会移除旧「DSH AI」标签；本阶段执行时无 WPS 文档窗口，重启后自动生效。
+- 旧版「DSH AI」侧边栏已废弃，API 设置统一在原生 WPS AI 面板（顶部提示条 / 右下角按钮）或 `/api/ui/config`。
+
+---
+
 ## [未发布] — 文档完善（post-v1.2.5）
 
 ### 文档

@@ -37,13 +37,22 @@
     var style = document.createElement("style");
     style.textContent = [
       ":host, * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif; }",
-      ".dsh-fab-wrap { position: fixed; top: 8px; right: 48px; z-index: 2147483641; pointer-events: auto; display: flex; align-items: center; gap: 4px; }",
-      ".dsh-fab { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid rgba(37,99,235,0.28); background: rgba(255,255,255,0.95); color: #1e3a8a; font-size: 12px; font-weight: 500; cursor: pointer; box-shadow: 0 2px 8px rgba(15,23,42,0.12); transition: all .15s ease; user-select: none; }",
+      ".dsh-api-banner { position: fixed; top: 52px; left: 50%; transform: translateX(-50%); z-index: 2147483641; pointer-events: auto; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px 0 13px; border-radius: 15px; background: #2563eb; color: #ffffff; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; max-width: calc(100vw - 20px); box-shadow: 0 4px 14px rgba(37,99,235,0.38); transition: background .15s ease, box-shadow .15s ease; user-select: none; }",
+      ".dsh-api-banner:hover { background: #1d4ed8; box-shadow: 0 6px 18px rgba(29,78,216,0.45); }",
+      ".dsh-api-banner.warn { background: #d97706; box-shadow: 0 4px 14px rgba(217,119,6,0.4); }",
+      ".dsh-api-banner.warn:hover { background: #b45309; }",
+      ".dsh-api-banner.dismissed { display: none; }",
+      ".dsh-api-banner-x { width: 18px; height: 18px; border-radius: 9px; border: none; background: rgba(255,255,255,0.22); color: #ffffff; font-size: 12px; line-height: 18px; text-align: center; cursor: pointer; padding: 0; }",
+      ".dsh-api-banner-x:hover { background: rgba(255,255,255,0.38); }",
+      ".dsh-fab-wrap { position: fixed; bottom: 16px; right: 16px; z-index: 2147483641; pointer-events: auto; display: flex; align-items: center; gap: 6px; }",
+      ".dsh-fab { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 12px; border-radius: 15px; border: 1px solid rgba(37,99,235,0.28); background: rgba(255,255,255,0.95); color: #1e3a8a; font-size: 12px; font-weight: 600; cursor: pointer; box-shadow: 0 3px 10px rgba(15,23,42,0.16); transition: all .15s ease; user-select: none; }",
       ".dsh-fab:hover { background: #eff6ff; border-color: #2563eb; color: #1d4ed8; }",
-      ".dsh-fab.collapsed { padding: 0 7px; }",
+      ".dsh-fab.collapsed { padding: 0 8px; }",
+      ".dsh-fab-btn { background: #2563eb; border-color: #2563eb; color: #ffffff; }",
+      ".dsh-fab-btn:hover { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; }",
       ".dsh-fab-copy { border-color: rgba(16,185,129,0.35); color: #065f46; }",
       ".dsh-fab-copy:hover { background: #ecfdf5; border-color: #10b981; color: #047857; }",
-      ".dsh-fab-min { width: 20px; height: 20px; border-radius: 10px; border: 1px solid rgba(148,163,184,0.4); background: rgba(255,255,255,0.9); color: #64748b; font-size: 11px; line-height: 18px; text-align: center; cursor: pointer; padding: 0; }",
+      ".dsh-fab-min { width: 22px; height: 22px; border-radius: 11px; border: 1px solid rgba(148,163,184,0.4); background: rgba(255,255,255,0.9); color: #64748b; font-size: 11px; line-height: 20px; text-align: center; cursor: pointer; padding: 0; }",
       ".dsh-fab-min:hover { background: #f1f5f9; color: #0f172a; }",
       ".dsh-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.28); z-index: 2147483642; pointer-events: auto; display: none; align-items: flex-start; justify-content: flex-end; padding: 40px 12px 12px 12px; }",
       ".dsh-backdrop.open { display: flex; }",
@@ -94,9 +103,13 @@
 
     var container = document.createElement("div");
     container.innerHTML = [
+      '<div class="dsh-api-banner" id="dsh-api-banner" title="打开本地模型 API 设置">',
+      '  <span id="dsh-api-banner-text">⚙ API 设置</span>',
+      '  <button type="button" class="dsh-api-banner-x" id="dsh-api-banner-x" title="隐藏此提示">×</button>',
+      '</div>',
       '<div class="dsh-fab-wrap">',
       '  <button type="button" class="dsh-fab dsh-fab-copy" id="dsh-fab-copy" title="一键复制最近一次本地模型生成结果">📋 <span id="dsh-fab-copy-label">复制</span></button>',
-      '  <button type="button" class="dsh-fab" id="dsh-fab-btn" title="打开本地模型与 MCP 设置">⚙ <span id="dsh-fab-label">本地模型</span></button>',
+      '  <button type="button" class="dsh-fab dsh-fab-btn" id="dsh-fab-btn" title="打开本地模型 API 设置">⚙ <span id="dsh-fab-label">API 设置</span></button>',
       '  <button type="button" class="dsh-fab-min" id="dsh-fab-min" title="收起/展开按钮">‹</button>',
       '</div>',
       '<div class="dsh-backdrop" id="dsh-backdrop">',
@@ -161,6 +174,9 @@
     shadow.appendChild(container);
 
     var $ = function (id) { return shadow.getElementById(id); };
+    var apiBanner = $("dsh-api-banner");
+    var apiBannerText = $("dsh-api-banner-text");
+    var apiBannerX = $("dsh-api-banner-x");
     var fabCopyBtn = $("dsh-fab-copy");
     var fabCopyLabel = $("dsh-fab-copy-label");
     var fabBtn = $("dsh-fab-btn");
@@ -196,6 +212,20 @@
     var mcpJsonText = "";
     var collapsed = false;
     var fabCopyTimer = null;
+    var bannerDismissed = false;
+    try { bannerDismissed = sessionStorage.getItem("dsh-api-banner-dismissed") === "1"; } catch (e) {}
+
+    function refreshBanner(p) {
+      if (!apiBanner || !apiBannerText) return;
+      var ready = Boolean(p && p.baseUrl) && Boolean(p && p.name);
+      if (ready) {
+        apiBanner.className = "dsh-api-banner" + (bannerDismissed ? " dismissed" : "");
+        apiBannerText.textContent = "⚙ API 设置：" + String(p.name || "本地模型") + (p.hasApiKey ? "" : " · 无 Key");
+      } else {
+        apiBanner.className = "dsh-api-banner warn" + (bannerDismissed ? " dismissed" : "");
+        apiBannerText.textContent = "⚠ 尚未配置本地模型 API — 点此设置";
+      }
+    }
 
     function showMsg(el, kind, text) {
       el.className = "dsh-msg show " + kind;
@@ -233,6 +263,7 @@
         keyBadge.className = "dsh-badge dsh-badge-muted";
         keyBadge.textContent = "未配置 Key";
       }
+      refreshBanner(p);
       if (data.mcpConfig) {
         mcpJsonText = JSON.stringify(data.mcpConfig, null, 2);
         mcpJsonEl.textContent = mcpJsonText;
@@ -515,6 +546,19 @@
     saveBtn.addEventListener("click", saveConfig);
     copyMcpBtn.addEventListener("click", copyMcp);
     refreshStatusBtn.addEventListener("click", loadHookStatus);
+
+    apiBanner.addEventListener("click", function (ev) {
+      if (ev.target === apiBannerX) return;
+      openPanel();
+    });
+    apiBannerX.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      bannerDismissed = true;
+      try { sessionStorage.setItem("dsh-api-banner-dismissed", "1"); } catch (e) {}
+      apiBanner.classList.add("dismissed");
+    });
+    refreshBanner(null);
+    loadConfig();
 
     document.documentElement.setAttribute("data-dsh-settings-ui", "mounted");
   } catch (err) {

@@ -125,6 +125,8 @@ function withResolvedApiKey(model) {
 
 /* ---------- stage35：配置脱敏读取 / 原子热重载 / 上游探测 / 设置浮层托管 ---------- */
 const SETTINGS_OVERLAY_PATH = fileURLToPath(new URL("./settings-overlay.js", import.meta.url));
+/* stage55: 独立本地设置页（仅回环可用）——不依赖 WPS 面板注入，Word/Excel/PPT 用户都能用浏览器或 scripts\open-model-settings.cmd 打开 */
+const CONFIG_UI_PATH = fileURLToPath(new URL("./config-ui.html", import.meta.url));
 
 function maskApiKey(raw) {
   const s = String(raw || "").trim();
@@ -523,6 +525,19 @@ async function apiSettingsOverlayJs(res) {
     return res.end(body);
   } catch (error) {
     return sendJson(res, 404, { ok: false, error: `settings-overlay.js unavailable: ${error.message}` });
+  }
+}
+
+async function apiConfigUiHtml(res) {
+  try {
+    const body = await readFile(CONFIG_UI_PATH, "utf8");
+    res.writeHead(200, {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store"
+    });
+    return res.end(body);
+  } catch (error) {
+    return sendJson(res, 404, { ok: false, error: `config-ui.html unavailable: ${error.message}` });
   }
 }
 
@@ -1869,6 +1884,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/api/config/test" && req.method === "POST") return await apiConfigTest(req, res);
     if (pathname === "/api/last-reply" && req.method === "GET") return await apiLastReply(res);
     if (pathname === "/api/ui/settings-overlay.js" && req.method === "GET") return await apiSettingsOverlayJs(res);
+    if (pathname === "/api/ui/config" && req.method === "GET") return await apiConfigUiHtml(res);
     if (pathname === "/api/status" && req.method === "GET") return await apiStatus(res);
     if (pathname === "/api/hook-status" && req.method === "GET") return await apiHookStatus(res);
     if (pathname === "/api/diag13" && req.method === "POST") {

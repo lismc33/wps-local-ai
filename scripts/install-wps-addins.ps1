@@ -1,3 +1,6 @@
+# DEPRECATED (stage55): the legacy DSH AI ribbon add-in was removed.
+# This script is kept for historical reference only; do not run it.
+# Use the native WPS AI panel entry or http://127.0.0.1:8788/api/ui/config instead.
 $ErrorActionPreference = "Stop"
 
 $GatewayHost = "127.0.0.1"

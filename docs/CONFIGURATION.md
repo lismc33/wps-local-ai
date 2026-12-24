@@ -209,6 +209,8 @@
 | `GET http://127.0.0.1:8788/api/health` | `{ok:true, product:"wps-local-ai", version:"0.1.0"}` |
 | `GET /api/hook-status` | 网关 / runner / watchdog 心跳 / 挂接 WPS / P0-P2 计数 / selfcheck 一致性 / `standby` / `mode` / `warnings` |
 | `GET /api/config` | 脱敏配置 + `mcpConfig` |
+| `GET /api/ui/config` | 独立本地设置页（`gateway/config-ui.html`，仅回环；Word/Excel/PPT 通用，也可用 `scripts\open-model-settings.cmd` 打开） |
+| `GET /api/ui/settings-overlay.js` | 原生 WPS AI 面板注入的设置浮层脚本（顶部 `⚙ API 设置` 提示条 + 右下角按钮） |
 | `hook\start-hook.bat status` | 上述信息的人类可读汇总（黄色 = 告警） |
 
 ---

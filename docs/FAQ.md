@@ -31,6 +31,12 @@ curl http://127.0.0.1:8788/api/health
 - 触发一次生成后查看 `hook\gateway_model_calls.jsonl`，应出现 `{path, model, ms, ok:true, replyLen}` 新行；
 - `hook\wps_requests.jsonl` 能看到对应请求（头部脱敏）。
 
+**Q4b. 顶部「DSH AI」标签去哪了？API 设置到底在哪？**
+「DSH AI」是旧版加载项（`publish.xml` + `addins\` 的 Ribbon 侧边栏），自 stage55 起已移除并归档，旧侧边栏从未提供 API 设置。现在设置 API 的入口有 3 个（任一即可）：
+1. **WPS 原生 AI 面板**（Word / Excel / PPT / PDF 均有）：面板顶部蓝色提示条 `⚙ API 设置：<模型名>`（未配置时为橙色提醒），或面板右下角蓝色 `⚙ API 设置` 按钮；点击即打开设置浮层。
+2. **独立设置页**：浏览器打开 `http://127.0.0.1:8788/api/ui/config`，或运行 `scripts\open-model-settings.cmd`（网关未启动时会提示先 `hook\start-hook.bat start`）。
+3. **命令行 / MCP**：`POST /api/config`、编辑 `gateway/config.json` 后重启网关，或 MCP 工具 `wps_ai_settings(action="update", ...)`。
+
 **Q5. 端口 8788 被占用怎么办？**
 改 `gateway/config.json` 的 `port`（或用环境变量 `GATEWAY_PORT` 临时覆盖），同时确保 `stage24_rewrite.js` 的改写目标端口与之一致（默认 8788）。普通用户场景建议保持默认。
 
@@ -46,7 +52,7 @@ curl http://127.0.0.1:8788/api/health
 任何 **OpenAI 兼容** `/chat/completions` 与 `/models` 接口：Ollama、LM Studio、vLLM、llama.cpp server、以及各类云端 OpenAI 兼容 API。`baseUrl` 以 `/v1` 结尾（如 `http://127.0.0.1:11434/v1`）。`provider: "echo"` 是内置测试桩，不调用上游。
 
 **Q9. 怎么改模型配置？**
-推荐在 WPS 原生 AI 面板右上角 `⚙ 本地模型` 浮层修改（可测试连接、拉取模型列表、保存并立即生效）；也可以用 `POST /api/config` 或直接编辑 `gateway/config.json` 后重启网关。热重载无需重启 WPS。
+推荐在 WPS 原生 AI 面板里改：面板顶部蓝色提示条 `⚙ API 设置：<模型名>` 或右下角蓝色 `⚙ API 设置` 按钮（Word / Excel / PPT / PDF 面板均有），可测试连接、拉取模型列表、保存并立即生效；也可以打开独立设置页 `http://127.0.0.1:8788/api/ui/config`（或运行 `scripts\open-model-settings.cmd`），或用 `POST /api/config`、直接编辑 `gateway/config.json` 后重启网关。热重载无需重启 WPS。
 
 **Q10. 模型回答很慢 / 超时？**
 确认上游服务本身可用（`POST /api/config/test` 看 `latencyMs`）；本机小模型建议先测 `GET /v1/chat/completions`；OCR 扫描件总预算 20s、默认前 6 页，可用 `DSH_PDF_OCR_TIMEOUT_MS` / `DSH_PDF_OCR_MAX_PAGES` 调整。

@@ -12,7 +12,7 @@
 
 1. `install.bat` 一键便携安装（可选创建用户级 Startup 快捷方式 `WPS-Local-AI.lnk`；缺 Python/Frida 自动降级 Gateway+MCP 模式）
 2. 打开 WPS 原生 AI 面板（Word「帮我写」/ Excel「AI 写公式」「AI 条件格式」/ PPT 演示 AI / PDF「全文总结」「划选解释」）
-3. 右上角 `⚙ 本地模型` 浮层 → 填 OpenAI 兼容 Base URL / API Key / 模型名 → 保存即生效（热重载，无需重启）
+3. **设置 API**：Word / Excel / PPT / PDF 的每个原生 AI 面板顶部都有蓝色提示条 **`⚙ API 设置：<模型名>`**，右下角也有蓝色 **`⚙ API 设置`** 按钮（旧版「DSH AI」侧边栏已移除）；点击后填 OpenAI 兼容 Base URL / API Key / 模型名 → 保存即生效（热重载，无需重启）。也可直接打开 **`http://127.0.0.1:8788/api/ui/config`** 或运行 `scripts\open-model-settings.cmd`
 
 > 支持的 WPS 版本：**WPS Office 12.1.0.30323 个人版 x64**（实机验收基线；升级后运行 `hook/verify-after-upgrade.ps1`，健康基线 OK=32/RETEST=0/FAIL=0）
 </details>
@@ -69,8 +69,8 @@
 
 ```text
 install.bat  便携一键安装/卸载入口（转发至 scripts\setup-portable.ps1；严格 ASCII-only + CRLF）
-scripts\   setup-portable.ps1（安装/降级/卸载）  autostart-launcher.ps1（Startup 静默启动器）  stage37_install_selftest.ps1（PATH 隔离验收）  install/uninstall-wps-addins.ps1
-gateway\   server.mjs（HTTP/WS 网关；/api/config 热重载与 /api/config/test 探测；/api/ui/settings-overlay.js；/api/hook-status 一致性校验；/api/diag13；DSH_GATEWAY_LOG 控制台日志镜像落盘，stage50）
+scripts\   setup-portable.ps1（安装/降级/卸载）  autostart-launcher.ps1（Startup 静默启动器）  stage37_install_selftest.ps1（PATH 隔离验收）  open-model-settings.cmd（打开独立 API 设置页，stage55）  install/uninstall-wps-addins.ps1（旧加载项脚本，已废弃）
+gateway\   server.mjs（HTTP/WS 网关；/api/config 热重载与 /api/config/test 探测；/api/ui/settings-overlay.js；/api/ui/config 独立设置页 config-ui.html；/api/hook-status 一致性校验；/api/diag13；DSH_GATEWAY_LOG 控制台日志镜像落盘，stage50）
            et-bridge.mjs（表格 AI 路由）  wpp-bridge.mjs（演示 AI 路由）  pdf-bridge.mjs（PDF AI 路由）  settings-overlay.js（原生 AI 面板设置浮层）
            cowork-bridge.mjs（cowork 协议 + 写入 + DIAG1x 探针）  model-client.mjs（SSE）  history-store.mjs  ai-encryption.mjs
            v2-crypto.mjs（/api/v2/* AES-256-CBC 透明加解密，stage47）  entitlement-stub.mjs（统一权益桩，stage42）  extract-winocr.ps1（扫描件本地 OCR：Windows.Media.Ocr + 2× 预放大，stage50）  stage42_template\entry_cfg_687822.json（function_list 模板兜底，stage48）
