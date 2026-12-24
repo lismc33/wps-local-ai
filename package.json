@@ -1,0 +1,14 @@
+{
+  "name": "dsh-wps-local-ai",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Route B prototype: local model gateway and WPS add-ins for Writer, Spreadsheets and Presentation.",
+  "scripts": {
+    "start": "node gateway/server.mjs",
+    "check": "node --check gateway/server.mjs && node --check gateway/helper-client.mjs && node --check gateway/model-client.mjs && node --check addins/wps/bridge-client.js && node --check addins/et/bridge-client.js && node --check addins/wpp/bridge-client.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

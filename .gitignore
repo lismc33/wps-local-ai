@@ -1,0 +1,17 @@
+# local secrets (never commit)
+gateway/config.json
+.cache/
+runtime/
+*.bak*
+*.log
+*.jsonl
+hook/selfcheck.json
+hook/hook.pid
+hook/hook.stop
+hook/hook_watchdog.heartbeat
+hook/*_shots/
+hook/archive/
+hook/stage51_fixtures/
+hook/__pycache__/
+__pycache__/
+release/

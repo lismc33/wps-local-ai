@@ -1,0 +1,1216 @@
+import http from "node:http";
+import { appendFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+import { OfficeHelper } from "./helper-client.mjs";
+import { callModel } from "./model-client.mjs";
+import { appendHistory, readHistory } from "./conversation-store.mjs";
+import {
+  closeSessionRecord,
+  createSessionRecord,
+  deleteHistoryRecord,
+  exportRecords as exportHistoryRecords,
+  flushHistoryNow,
+  listMessages,
+  listSessions,
+  setFeedbackRecord
+} from "./history-store.mjs";
+import {
+  createCoworkSession,
+  dropSession,
+  handleCoworkWs,
+  isCoworkWsPath
+} from "./cowork-bridge.mjs";
+import { decryptRequest, encryptResponse, getEncryptionInfo } from "./ai-encryption.mjs";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+/* 自测可用 DSH_GATEWAY_CONFIG / GATEWAY_PORT / DSH_WPS_REQ_LOG 指向临时文件，避免污染正式配置与证据日志。 */
+const CONFIG_PATH = process.env.DSH_GATEWAY_CONFIG || fileURLToPath(new URL("./config.json", import.meta.url));
+const ABORT_REQUEST_DIR = join(ROOT, ".cache", "abort-requests");
+
+const config = JSON.parse(await readFile(CONFIG_PATH, "utf8"));
+const host = config.host || "127.0.0.1";
+const port = Number(process.env.GATEWAY_PORT || config.port || 8788);
+const suite = config.suite === "office" ? "office" : "wps";
+const helper = new OfficeHelper();
+
+async function persistPartialViaWatcher(text) {
+  const body = String(text || "");
+  if (!body.trim()) return { ok: true, skipped: "empty" };
+  await mkdir(ABORT_REQUEST_DIR, { recursive: true });
+  const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const requestPath = join(ABORT_REQUEST_DIR, `${id}.request.json`);
+  const responsePath = join(ABORT_REQUEST_DIR, `${id}.response.json`);
+  await writeFile(requestPath, JSON.stringify({ id, text: body, at: new Date().toISOString() }), "utf8");
+  /* stage32：官方 stop 的「停止确认」对话框需要人工点击，解锁可能晚于 DELETE 数秒；与 watcher 的 30s 等待对齐。 */
+  const deadline = Date.now() + 35000;
+  while (Date.now() < deadline) {
+    try {
+      const raw = await readFile(responsePath, "utf8");
+      const parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
+      if (parsed?.id === id) {
+        await rm(responsePath, { force: true });
+        return parsed;
+      }
+    } catch { /* watcher 尚未写完 */ }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("abort persistence watcher timeout");
+}
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".css": "text/css; charset=utf-8"
+};
+
+const APP_KIND = { wps: "word", et: "excel", wpp: "ppt" };
+
+function selectedModel(body) {
+  const profiles = config.modelProfiles || {};
+  const key = body?.modelProfile || "api";
+  const model = profiles[key] || config.model || {};
+  return withResolvedApiKey(model);
+}
+
+function withResolvedApiKey(model) {
+  const copy = { ...model };
+  if (!copy.apiKey && copy.apiKeyEnv) {
+    copy.apiKey = process.env[copy.apiKeyEnv] || "";
+  }
+  return copy;
+}
+
+/* CORS：allow-headers 必须覆盖 WPS 各面板实际发送的自定义头（否则预检失败、面板报「网络异常」）。
+ * 来源：kwebaihistorysession entry.js getAiServerHeadersV5() + wps_requests.jsonl 真实请求头。 */
+const CORS_ALLOW_HEADERS = [
+  "content-type", "authorization", "x-request-id", "x-client-request-id",
+  "product-name", "intention-code", "x-action-id", "x-official-version",
+  "x-client-component", "x-client-product", "x-client-type", "x-client-version",
+  "x-client-channel", "x-client-language", "x-client-lang", "x-client-device-id",
+  "x-client-hdid1", "x-client-hdid3", "x-pop-token", "x-cc-product", "x-component",
+  "x-device-id", "x-product", "x-api-ver", "x-heartbeat", "x-event-type", "event_type",
+  "x-encryption-algorithm", "x-encryption-param", "x-encryption-app-key", "x-encryption-id",
+  "client-type", "open_position", "traceparent", "baggage"
+].join(", ");
+
+function sendJson(res, status, body) {
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
+    "access-control-allow-headers": CORS_ALLOW_HEADERS
+  });
+  res.end(JSON.stringify(body, null, 2));
+}
+
+const WPS_REQ_LOG = process.env.DSH_WPS_REQ_LOG || fileURLToPath(new URL("../hook/wps_requests.jsonl", import.meta.url));
+/* stage32：hook 侧证据目录（runner 日志、逐 pid 注入日志、自检文件）。
+ * 自测可用 DSH_HOOK_DIR 指向临时目录，避免污染正式证据。 */
+const HOOK_DIR = process.env.DSH_HOOK_DIR || fileURLToPath(new URL("../hook", import.meta.url));
+/* stage33 DIAG13：停止草稿探针轨迹（渲染器 fetch 上报；与正式证据日志隔离） */
+const DIAG13_LOG = process.env.DSH_DIAG13_LOG || join(HOOK_DIR, "stage33_diag13.jsonl");
+
+/**
+ * stage32 /api/hook-status：把 hook\ 目录里的运行时证据汇总成一份结构化状态，
+ * 供 MCP `wps_ai_status` 与 status-hook.ps1 共用同一口径。
+ *  - runner / watchdog 进程：通过 hook.pid + hook_watchdog.log 的最近记录推断（不依赖 WMI）；
+ *  - attached：存在 stage24_rewrite_<pid>.log 的 WPS 进程；
+ *  - P0/P1/P2 hits / blocked / polluted：逐行统计 stage24_rewrite_*.log；
+ *  - selfcheck：读取 hook\selfcheck.json（runner 挂接后写入的 hook 点自检结果）；
+ *    缺失或任一 hook 点未命中 => warnings 非空（status 输出黄色告警，不再静默）。
+ */
+async function apiHookStatus(res) {
+  const out = { ok: true, hookDir: HOOK_DIR, gateway: `http://${host}:${port}`, checkedAt: new Date().toISOString() };
+  const warnings = [];
+  /* stage33：PID 复用防护 —— Windows 会把已退出进程的 pid 分配给无关进程（实测 15444/15644 被
+   * PowerShell/其他程序复用），仅用 process.kill(pid,0) 会把死 wps 误判为存活。attachedWps 必须
+   * 同时满足「pid 存活」且「进程名为 wps.exe」。tasklist 按 pid 过滤，一次调用取全部，10s 缓存。 */
+  let wpsPidSet = null;
+  let wpsPidSetAt = 0;
+  async function getWpsPidSet() {
+    if (wpsPidSet && Date.now() - wpsPidSetAt < 10000) return wpsPidSet;
+    try {
+      const { execFile } = await import("node:child_process");
+      const { promisify } = await import("node:util");
+      const { stdout } = await promisify(execFile)("tasklist", ["/FI", "IMAGENAME eq wps.exe", "/FO", "CSV", "/NH"], { windowsHide: true, timeout: 8000 });
+      const set = new Set();
+      for (const line of stdout.split(/\r?\n/)) {
+        const m = /^"wps\.exe","(\d+)"/i.exec(line.trim());
+        if (m) set.add(Number(m[1]));
+      }
+      wpsPidSet = set; wpsPidSetAt = Date.now();
+      return set;
+    } catch {
+      return null;   // 探测失败 → 调用方退化为「仅存活」判定
+    }
+  }
+  const aliveWps = async (pid) => {
+    if (!alive(pid)) return false;
+    const set = await getWpsPidSet();
+    return set ? set.has(pid) : true;
+  };
+  try {
+    const pidText = await readFile(join(HOOK_DIR, "hook.pid"), "utf8").catch(() => "");
+    out.runnerPid = Number((pidText || "").trim()) || null;
+  } catch { out.runnerPid = null; }
+  const wdLog = await readFile(join(HOOK_DIR, "hook_watchdog.log"), "utf8").catch(() => "");
+  const wdLines = wdLog.split(/\r?\n/).filter(Boolean);
+  const lastWd = wdLines.length ? wdLines[wdLines.length - 1] : "";
+  /* 以最近一次 started/stopped 的先后判断；再用该 pid 是否存活校正（不依赖 WMI）。 */
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const lastStartIdx = wdLines.map((l) => /started pid=/.test(l)).lastIndexOf(true);
+  const lastStopIdx = wdLines.map((l) => /stopped pid=/.test(l)).lastIndexOf(true);
+  out.watchdog = lastStartIdx > lastStopIdx ? "running (inferred from log)" : (lastStopIdx >= 0 ? "stopped" : "unknown");
+  if (lastStartIdx >= 0) {
+    const m = /pid=(\d+)/.exec(wdLines[lastStartIdx]);
+    if (m) {
+      out.watchdogPid = Number(m[1]);
+      out.watchdogPidAlive = alive(out.watchdogPid);
+      if (!out.watchdogPidAlive) out.watchdog = "stopped (last started pid is gone)";
+    }
+  }
+  out.watchdogLastLine = lastWd.replace(/^.*\[(watchdog)\]\s*/, "").slice(0, 120);
+  if (out.runnerPid) {
+    try { process.kill(out.runnerPid, 0); out.runnerAlive = true; } catch { out.runnerAlive = false; }
+  } else {
+    out.runnerAlive = false;
+  }
+  if (!out.runnerAlive) warnings.push("hook runner is NOT running (new AI webviews will resolve to the official cloud)");
+  if (String(out.watchdog).startsWith("stopped")) warnings.push("watchdog is stopped (nobody relaunches the hook automatically)");
+
+  /* ---- attached WPS + P0/P1/P2 counters (same parsing rules as status-hook.ps1) ---- */
+  const files = (await readdir(HOOK_DIR).catch(() => []))
+    .filter((f) => /^stage24_rewrite_(\d+)\.log$/.test(f));
+  const attachedCandidates = files.map((f) => Number(f.match(/_(\d+)\.log$/)[1]));
+  const attached = [];
+  for (const p of attachedCandidates) if (await aliveWps(p)) attached.push(p);
+  out.attachedWps = [...new Set(attached)].sort((a, b) => a - b);
+  /* 计数只统计存活进程的日志，避免历史 pid 的旧记录把 hits 虚高 */
+  const liveFiles = [];
+  for (const f of files) if (out.attachedWps.includes(Number(f.match(/_(\d+)\.log$/)[1]))) liveFiles.push(f);
+  const c = { p0: 0, p1: 0, p2: 0, p2blocked: 0, p2polluted: 0, polluted: 0 };
+  for (const f of liveFiles) {
+    const text = await readFile(join(HOOK_DIR, f), "utf8").catch(() => "");
+    for (const line of text.split(/\r?\n/)) {
+      if (line.includes("[P0 REWRITE]")) c.p0++;
+      else if (line.includes("[P1 REWRITE]")) c.p1++;
+      else if (line.includes("[P2 HOST REWRITE]")) {
+        c.p2++;
+        if (!/\/office\/v5\/(ai\/sessions|commons\/security\/encryption\/info)/.test(line)) c.p2polluted++;
+      } else if (line.includes("[P2 blocked]")) c.p2blocked++;
+      if (line.includes("passthru") && line.includes("127.0.0.1")) c.polluted++;
+    }
+  }
+  out.counters = c;
+  if (c.polluted > 0) warnings.push(`non-whitelist pollution detected: ${c.polluted} (P0 must never rewrite account/drivekdocscn)`);
+
+  /* ---- self-check (hook points resolved after attach) ---- */
+  const scText = await readFile(join(HOOK_DIR, "selfcheck.json"), "utf8").catch(() => "");
+  if (scText) {
+    try {
+      const sc = JSON.parse(scText);
+      out.selfcheck = sc;
+      const missing = Object.entries(sc.hooks || {})
+        .filter(([, v]) => v !== true && v !== 'n/a')
+        .map(([k]) => k);
+      if (missing.length) warnings.push(`hook points NOT hit (WPS upgrade or layout change?): ${missing.join(", ")}`);
+      if (sc.accountPolluted) warnings.push("account service was rewritten (P0 whitelist leak)");
+      if (sc.drivekdocscnPolluted) warnings.push("drivekdocscn service was rewritten (P0 whitelist leak)");
+      /* stage33 一致性校验：selfcheck.pids ⊆ attachedWps ⊆ 存活 wps。
+       * selfcheck.pids 中有死 pid / 与 attachedWps 不一致 => runner 未按存活收敛或状态过期，黄色告警。 */
+      const scPids = Array.isArray(sc.pids) ? sc.pids.map(Number).filter(Number.isInteger) : [];
+      const staleInSelfcheck = [];
+      for (const p of scPids) if (!(await aliveWps(p))) staleInSelfcheck.push(p);
+      const notAttached = scPids.filter((p) => !staleInSelfcheck.includes(p) && !out.attachedWps.includes(p));
+      if (staleInSelfcheck.length) warnings.push(`selfcheck.pids contains dead pid(s) ${staleInSelfcheck.join(",")} (runner self-check not converged; upgrade-masked failures possible)`);
+      if (notAttached.length) warnings.push(`selfcheck.pids not in attachedWps: ${notAttached.join(",")} (inconsistent hook state)`);
+      out.consistency = {
+        selfcheckPids: scPids,
+        attachedWps: out.attachedWps,
+        staleInSelfcheck, notAttached,
+        consistent: staleInSelfcheck.length === 0 && notAttached.length === 0,
+        stalePids: Array.isArray(sc.stalePids) ? sc.stalePids : [],
+      };
+    } catch (e) {
+      out.selfcheck = { parseError: String(e && e.message) };
+      warnings.push("selfcheck.json unreadable");
+    }
+  } else {
+    out.selfcheck = null;
+    warnings.push("selfcheck.json missing (runner has not completed startup self-check yet)");
+  }
+  /* ---- watchdog heartbeat (stage33)：hook_watchdog.heartbeat 文件 pid 存活且时间戳 <= 60s ---- */
+  try {
+    const hb = JSON.parse((await readFile(join(HOOK_DIR, "hook_watchdog.heartbeat"), "utf8")).replace(/^\uFEFF/, ""));
+    const ts = Date.parse(String(hb.tsUtc || ""));           // ISO-8601 UTC string from the watchdog
+    const ageMs = Number.isFinite(ts) ? Date.now() - ts : NaN;
+    const hbPid = Number(hb.pid) || null;
+    const pidOk = !!hbPid && alive(hbPid);
+    const fresh = Number.isFinite(ageMs) && ageMs >= -5000 && ageMs <= 60000;
+    out.watchdogHeartbeat = { pid: hbPid, ageMs: Number.isFinite(ageMs) ? Math.round(ageMs) : null, alive: pidOk, fresh };
+    if (hbPid && !pidOk) {
+      out.watchdog = "stopped (heartbeat pid is gone)";
+      warnings.push("watchdog is stopped (heartbeat pid is gone; nobody relaunches the hook automatically)");
+    } else if (pidOk && !fresh) {
+      out.watchdog = "running (heartbeat stale)";
+      warnings.push(`watchdog heartbeat stale (${Math.round(ageMs / 1000)}s > 60s; watchdog may be hung)`);
+    } else if (pidOk && fresh) {
+      out.watchdog = "running (heartbeat)";
+    }
+  } catch { out.watchdogHeartbeat = null; }
+  out.warnings = warnings;
+  return sendJson(res, 200, out);
+}
+
+function redactUrl(u) {
+  return String(u || "").replace(/([?&](?:wps_sid|sid|token)=)[^&]*/gi, "$1<redacted>");
+}
+
+async function readJson(req) {
+  // stage25：WPS 流量记录器会 tee 一份 body 到 req.__tee，
+  // 这里优先读 tee，保证「记录」与「业务处理」都能拿到完整 body。
+  const src = req.__tee || req;
+  const chunks = [];
+  for await (const chunk of src) chunks.push(chunk);
+  const text = Buffer.concat(chunks).toString("utf8");
+  return text ? JSON.parse(text) : {};
+}
+
+/** 容错版：宿主原生路径可能发送 AESGCM 加密体（x-encryption-algorithm），不是 JSON → 返回 {}。 */
+async function readJsonSafe(req) {
+  try {
+    return await readJson(req);
+  } catch {
+    return {};
+  }
+}
+
+async function readText(req) {
+  const chunks = [];
+  for await (const c of (req.__tee || req)) chunks.push(c);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/* ---------- WPS AI completions/compose 兼容端点（阶段 1 换脑用） ----------
+ * WPS 前端（kwpsblankgenerate）POST /aigc/completions/compose?request_id=...
+ * 响应消费逻辑（entry.js function ss）：
+ *   const r = e; const o = r.data ?? r;
+ *   const i = o.message_data?.content?.full;   // string => 显示文本
+ */
+const COMPOSE_LOG = fileURLToPath(new URL("../hook/compose_samples.jsonl", import.meta.url));
+
+function extractComposePrompt(body) {
+  try {
+    const si = body?.session_info || {};
+    const msg = si.message || {};
+    const refs = Array.isArray(si.refs) ? si.refs : [];
+    const refTexts = refs.map((r) => r?.attrs?.text_content || "").filter((t) => t && t.length);
+    return {
+      prompt: String(msg.content || ""),
+      contentType: String(msg.content_type || ""),
+      attrType: String(si.attr?.type || ""),
+      sessionId: String(si.session_id || ""),
+      msgId: String(si.attr?.metadata?.msg_id || ""),
+      tagId: String(si.attr?.metadata?.tag_id || ""),
+      refTexts,
+      systemPrompt: body?.system_prompt || null,
+      businessInfo: body?.business_info || null,
+      stream: Boolean(body?.stream)
+    };
+  } catch {
+    return { prompt: "", refTexts: [], stream: false };
+  }
+}
+
+async function apiWpsCompose(req, res) {
+  const raw = await readJson(req);
+  const info = extractComposePrompt(raw);
+  // 原始样本落盘（仅本地，用于响应格式核对；不外传）
+  try {
+    await mkdir(fileURLToPath(new URL("../hook/", import.meta.url)), { recursive: true });
+    await appendFile(COMPOSE_LOG, JSON.stringify({ at: new Date().toISOString(), url: req.url, body: raw }) + "\n", "utf8");
+  } catch { /* 日志失败不影响主流程 */ }
+
+  const prompt = info.prompt || info.refTexts.join("\n") || "写一段简短的文字。";
+  const messages = [];
+  if (info.systemPrompt?.prompt_type) {
+    messages.push({ role: "system", content: `你是 WPS AI 写作助手（场景: ${info.systemPrompt.prompt_type}）。` });
+  }
+  messages.push({ role: "user", content: prompt });
+
+  let reply = "";
+  try {
+    // 默认用 config.model；?profile=<name> 可切换到 modelProfiles 里的档案
+    const profileName = new URL(req.url, "http://localhost").searchParams.get("profile");
+    const model = profileName && config.modelProfiles?.[profileName]
+      ? withResolvedApiKey(config.modelProfiles[profileName])
+      : withResolvedApiKey(config.model || {});
+    const plan = await callModel({ ...config, model }, messages);
+    reply = String(plan.reply || "");
+  } catch (error) {
+    // 本地模型不可用：返回占位文本，避免 WPS 界面报错
+    reply = `[本地网关] 模型调用失败：${error.message}（compose 端点已接通，请检查 gateway/config.json 模型配置）`;
+  }
+
+  return sendJson(res, 200, {
+    code: 0,
+    message: "success",
+    data: {
+      message_data: {
+        role: "assistant",
+        content: { full: reply, content_type: "other" },
+        msg_finished: true
+      },
+      msg_id: info.msgId || "",
+      session_id: info.sessionId || "",
+      request_id: new URL(req.url, "http://localhost").searchParams.get("request_id") || ""
+    }
+  });
+}
+
+function event(res, type, data) {
+  res.write(`event: ${type}\n`);
+  res.write(`data: ${JSON.stringify(data)}\n\n`);
+}
+
+function kindOf(app) {
+  return APP_KIND[app] || (app === "excel" ? "excel" : app === "ppt" ? "ppt" : "word");
+}
+
+async function serveStatic(req, res, pathname) {
+  const match = pathname.match(/^\/addins\/(wps|et|wpp)\/(.+)$/);
+  if (!match) {
+    sendJson(res, 404, { error: "not found" });
+    return;
+  }
+
+  const [, app, rest] = match;
+  const safe = normalize(rest).replace(/^(\.\.[/\\])+/, "");
+  const file = join(ROOT, "addins", app, safe);
+  if (!file.startsWith(join(ROOT, "addins", app))) {
+    sendJson(res, 403, { error: "forbidden" });
+    return;
+  }
+
+  try {
+    const body = await readFile(file);
+    res.writeHead(200, { "content-type": MIME[extname(file)] || "application/octet-stream" });
+    res.end(body);
+  } catch {
+    sendJson(res, 404, { error: "file not found", file: rest });
+  }
+}
+
+async function apiStatus(res) {
+  try {
+    const status = await helper.call("status", {}, 15000);
+    sendJson(res, 200, { ok: true, suite, status });
+  } catch (error) {
+    sendJson(res, 500, { ok: false, error: error.message });
+  }
+}
+
+async function apiOffice(req, res) {
+  try {
+    const body = await readJson(req);
+    const cmd = String(body.command || body.cmd || "");
+    if (!cmd) throw new Error("缺少 command");
+    const args = { ...(body.args || {}), suite: body.args?.suite || suite };
+    const result = await helper.call(cmd, args, body.timeoutMs || 60000);
+    sendJson(res, 200, { ok: true, result });
+  } catch (error) {
+    sendJson(res, 500, { ok: false, error: error.message, code: error.code });
+  }
+}
+
+function systemPrompt(app, status) {
+  const kind = kindOf(app);
+  const ops = {
+    word: "insert_paragraphs, set_text, replace_text, format_text, insert_table, set_cell, insert_image, page_setup, page_numbers, header, insert_toc, style_format, insert_footnote",
+    excel: "write_range, format_range, autofit, insert_rows, delete_rows, add_sheet, rename_sheet, delete_sheet, add_chart",
+    ppt: "theme, slide, add_slide, set_text, add_textbox, add_image, add_smartart, add_table, add_shape, set_layout, set_background, set_notes"
+  }[kind];
+
+  return [
+    "你是嵌在 WPS 里的 DSH 本地 AI。你可以读写当前打开的文档，但必须通过工具完成。",
+    "只返回 JSON，不要返回 Markdown 代码块。格式：",
+    '{"reply":"给用户看的中文回复","ops":[{"op":"..."}],"save":false}',
+    `当前应用：${app}（内部 app 值：${kind}）。`,
+    `可用 office_edit 操作：${ops}。`,
+    "如果用户只是聊天，ops 返回空数组。",
+    "如果需要修改文档，把修改操作按顺序放进 ops；不要直接改文件。",
+    "不要猜测未知字段；不确定操作名称时，先只回复说明。",
+    "当前 WPS 状态：",
+    JSON.stringify(status).slice(0, 6000)
+  ].join("\n");
+}
+
+async function apiChat(req, res) {
+  const body = await readJson(req);
+  const app = ["wps", "et", "wpp"].includes(body.app) ? body.app : "wps";
+  const prompt = String(body.prompt || "").trim();
+  const doc = body.doc ? String(body.doc) : undefined;
+  const sessionId = body.sessionId ? String(body.sessionId) : "default";
+
+  res.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-cache, no-transform",
+    connection: "keep-alive"
+  });
+
+  const runId = `run-${Date.now()}`;
+  event(res, "run.started", { runId, app, prompt });
+
+  try {
+    if (!prompt) throw new Error("prompt 不能为空");
+
+    let status = null;
+    try {
+      status = await helper.call("status", {}, 15000);
+    } catch (error) {
+      event(res, "log", { text: `status 读取失败：${error.message}` });
+    }
+
+    const history = await readHistory(app, sessionId, 30);
+    const messages = [
+      { role: "system", content: systemPrompt(app, status) },
+      ...history,
+      { role: "user", content: prompt }
+    ];
+
+    const model = selectedModel(body);
+    event(res, "tool.requested", { name: "model.chat", input: { model: model.name || "echo", profile: body.modelProfile || "dsh" } });
+    const plan = await callModel({ ...config, model }, messages);
+    event(res, "tool.result", { name: "model.chat", status: "success" });
+
+    const ops = Array.isArray(plan.ops) ? plan.ops : [];
+    if (ops.length > 0 && !config.allowWrite) {
+      throw new Error("网关已关闭写入：config.json 的 allowWrite 为 false");
+    }
+
+    if (ops.length > 0) {
+      event(res, "tool.requested", { name: "office_edit", input: { app: kindOf(app), doc, ops } });
+      const editResult = await helper.call("edit", {
+        app: kindOf(app),
+        ...(doc ? { doc } : {}),
+        suite,
+        ops,
+        follow: true,
+        typing: false,
+        card: false,
+        silent: false
+      }, 180000);
+      event(res, "tool.result", { name: "office_edit", status: "success", result: editResult });
+    }
+
+    if (plan.save === true) {
+      event(res, "tool.requested", { name: "office_save", input: { app: kindOf(app), doc } });
+      const saveResult = await helper.call("save", {
+        app: kindOf(app),
+        ...(doc ? { doc } : {}),
+        suite
+      }, 120000);
+      event(res, "tool.result", { name: "office_save", status: "success", result: saveResult });
+    }
+
+    const reply = String(plan.reply || "已完成。");
+    await appendHistory(app, sessionId, [
+      { role: "user", content: prompt },
+      { role: "assistant", content: reply }
+    ]);
+    for (const piece of reply.match(/[\s\S]{1,24}/g) || []) {
+      event(res, "block.delta", { textDelta: piece });
+    }
+
+    event(res, "run.completed", { runId, status: "completed" });
+  } catch (error) {
+    event(res, "run.failed", { runId, error: error.message, code: error.code });
+  } finally {
+    res.end();
+  }
+}
+
+
+const DIAG_PATH = fileURLToPath(new URL("../.cache/diag.json", import.meta.url));
+
+async function apiDiag(req, res) {
+  try {
+    if (req.method === "POST") {
+      const body = await readJson(req);
+      const record = { ...body, receivedAt: new Date().toISOString() };
+      const { mkdir, writeFile } = await import("node:fs/promises");
+      await mkdir(fileURLToPath(new URL("../.cache", import.meta.url)), { recursive: true });
+      await writeFile(DIAG_PATH, JSON.stringify(record, null, 2), "utf8");
+      console.log("[diag] Extention=" + record.hasExtention + " commonAIKeys=" + JSON.stringify(record.commonAIKeys || []));
+      return sendJson(res, 200, { ok: true });
+    }
+    const { readFile: rf } = await import("node:fs/promises");
+    try {
+      const data = JSON.parse(await rf(DIAG_PATH, "utf8"));
+      return sendJson(res, 200, { ok: true, diag: data });
+    } catch {
+      return sendJson(res, 200, { ok: true, diag: null });
+    }
+  } catch (error) {
+    return sendJson(res, 500, { ok: false, error: error.message });
+  }
+}
+
+
+// ---------- WPS AI Bridge（加载项 Extention.CommonAI 桥） ----------
+const bridgeState = {
+  tasks: [],
+  waiters: [],
+  results: new Map(),
+  lastPollAt: 0,
+  lastResultAt: 0
+};
+
+function bridgeOnline() {
+  return Date.now() - bridgeState.lastPollAt < 60000;
+}
+
+function bridgePoll(res, waitMs) {
+  bridgeState.lastPollAt = Date.now();
+  if (bridgeState.tasks.length > 0) {
+    return sendJson(res, 200, { ok: true, task: bridgeState.tasks.shift() });
+  }
+  let done = false;
+  const waiter = (task) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    sendJson(res, 200, { ok: true, task });
+  };
+  const timer = setTimeout(() => {
+    if (done) return;
+    done = true;
+    bridgeState.waiters = bridgeState.waiters.filter((w) => w !== waiter);
+    sendJson(res, 200, { ok: true, task: null });
+  }, Math.max(1000, Math.min(Number(waitMs || 25000), 30000)));
+  bridgeState.waiters.push(waiter);
+}
+
+async function apiBridgeChat(req, res) {
+  const body = await readJson(req);
+  const prompt = String(body.prompt || "").trim();
+  if (!prompt) return sendJson(res, 400, { ok: false, error: "prompt 不能为空" });
+  if (!bridgeOnline()) {
+    return sendJson(res, 503, { ok: false, error: "extention_bridge_offline", hint: "WPS 加载项页面尚未连接：请重启 WPS 并打开 DSH AI 面板" });
+  }
+  const id = `bridge-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const timeoutMs = Math.max(5000, Number(body.timeoutMs || 120000));
+  const task = { id, prompt, app: body.app || "wps", createdAt: Date.now() };
+  const resultPromise = new Promise((resolve) => {
+    bridgeState.results.set(id, resolve);
+    setTimeout(() => {
+      if (bridgeState.results.has(id)) {
+        bridgeState.results.delete(id);
+        resolve({ ok: false, error: "wps_ai_bridge_timeout" });
+      }
+    }, timeoutMs);
+  });
+  const waiter = bridgeState.waiters.shift();
+  if (waiter) waiter(task); else bridgeState.tasks.push(task);
+  const result = await resultPromise;
+  if (result.ok) return sendJson(res, 200, { ok: true, id, text: result.text || "", raw: result.raw });
+  return sendJson(res, 504, { ok: false, id, error: result.error || "wps_ai_bridge_failed" });
+}
+
+async function apiBridgeResult(req, res) {
+  const body = await readJson(req);
+  bridgeState.lastResultAt = Date.now();
+  const resolver = bridgeState.results.get(body.id);
+  if (!resolver) return sendJson(res, 404, { ok: false, error: "unknown task id" });
+  bridgeState.results.delete(body.id);
+  resolver({ ok: body.ok !== false, text: String(body.text || ""), error: body.error ? String(body.error) : "", raw: body.raw });
+  return sendJson(res, 200, { ok: true });
+}
+
+// ---------- WPS 灵犀 Cowork 通道 ----------
+const LINGXI_BASE = "https://lingxi.kdocs.cn";
+const LINGXI_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36";
+const LINGXI_CRED_PATH = fileURLToPath(new URL("./lingxi-credential.json", import.meta.url));
+
+async function getLingxiSid() {
+  if (process.env.WPS_SID) return process.env.WPS_SID.trim();
+  try {
+    const raw = await readFile(LINGXI_CRED_PATH, "utf8");
+    const j = JSON.parse(raw);
+    if (j.wps_sid) return String(j.wps_sid).trim();
+  } catch {}
+  return "";
+}
+
+function lingxiHeaders(sid) {
+  return {
+    Cookie: `wps_sid=${sid}`,
+    Accept: "application/json",
+    "Content-Type": "application/json",
+    "User-Agent": LINGXI_UA,
+    Origin: LINGXI_BASE,
+    Referer: `${LINGXI_BASE}/`
+  };
+}
+
+async function lingxiFetch(path, options = {}) {
+  const sid = await getLingxiSid();
+  if (!sid) {
+    const err = new Error("lingxi_sid_missing");
+    err.code = "lingxi_sid_missing";
+    throw err;
+  }
+  return fetch(LINGXI_BASE + path, { ...options, headers: { ...lingxiHeaders(sid), ...(options.headers || {}) } });
+}
+
+async function apiLingxiChat(req, res) {
+  const body = await readJson(req);
+  const text = String(body.text || "").trim();
+  if (!text) return sendJson(res, 400, { ok: false, error: "text 不能为空" });
+  const sid = await getLingxiSid();
+  if (!sid) {
+    return sendJson(res, 400, {
+      ok: false,
+      error: "lingxi_sid_missing",
+      hint: "在浏览器登录 https://lingxi.wps.cn 后复制 wps_sid，写入 gateway/lingxi-credential.json 或设置环境变量 WPS_SID"
+    });
+  }
+  const timeoutMs = Math.max(10000, Number(body.timeoutMs || 180000));
+  try {
+    const createResp = await lingxiFetch("/api/aioffice/v1/cowork/sessions", { method: "POST", body: "{}" });
+    const createText = await createResp.text();
+    if (!createResp.ok) throw new Error(`create session HTTP ${createResp.status}: ${createText.slice(0, 300)}`);
+    let createJson = null;
+    try { createJson = JSON.parse(createText); } catch {}
+    const sessionId = createJson && createJson.data && createJson.data.session_id;
+    if (!sessionId) throw new Error("no session_id: " + createText.slice(0, 200));
+
+    const wsUrl = `wss://lingxi.kdocs.cn/api/aioffice/v1/cowork/sessions/${encodeURIComponent(sessionId)}/sandbox/completions/ws`;
+    const result = await new Promise((resolve) => {
+      let settled = false;
+      let reasoning = "";
+      let replyText = "";
+      const tools = [];
+      let credits = null;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { ws.close(); } catch {}
+        resolve(value);
+      };
+      let ws;
+      try {
+        ws = new WebSocket(wsUrl, { headers: { Cookie: `wps_sid=${sid}`, Origin: LINGXI_BASE, "User-Agent": LINGXI_UA } });
+      } catch (e) {
+        return finish({ ok: false, error: "websocket_init_failed: " + e.message });
+      }
+      const timer = setTimeout(() => finish({ ok: false, error: "lingxi_timeout" }), timeoutMs);
+      ws.addEventListener("open", () => {
+        const agentInput = {
+          text,
+          files: [],
+          refs: [],
+          expect_model: body.model || "qwen3.8_flash",
+          reasoning_effort: body.reasoningEffort || "low",
+          current_mode: "agent",
+          permission_mode: "default",
+          browser_plugin_enabled: false,
+          file_ids: [],
+          upload_ids: []
+        };
+        ws.send(JSON.stringify({
+          event: "user.input",
+          data: { agent_input: agentInput, headers: { client_type: "pc_web", open_position: "copilotchat_web" } }
+        }));
+      });
+      ws.addEventListener("message", (ev) => {
+        let frame = null;
+        try { frame = JSON.parse(typeof ev.data === "string" ? ev.data : Buffer.from(ev.data).toString("utf8")); } catch { return; }
+        if (!frame || !frame.event) return;
+        const d = frame.data || {};
+        if (frame.event === "component.content") {
+          const delta = d.delta || "";
+          if (d.type === "c_text") replyText += delta;
+          else if (d.type === "c_reasoning") reasoning += delta;
+        } else if (frame.event === "component.end") {
+          if (d.type === "c_text" && !replyText && typeof d.full_content === "string") replyText = d.full_content;
+          else if (d.type && d.type !== "c_text" && d.type !== "c_reasoning" && d.type !== "c_recommend") {
+            tools.push({ type: d.type, full_content: d.full_content });
+          }
+        } else if (frame.event === "run.end") {
+          credits = d.credit_consumed !== undefined ? d.credit_consumed : d.session_credit_consumed;
+          finish({ ok: true, sessionId, text: replyText, reasoning, tools, credits });
+        } else if (frame.event === "error") {
+          finish({ ok: false, error: d.message || d.error || "lingxi_error" });
+        }
+      });
+      ws.addEventListener("error", () => finish({ ok: false, error: "lingxi_websocket_error" }));
+      ws.addEventListener("close", () => {
+        if (!settled) finish({ ok: true, sessionId, text: replyText, reasoning, tools, credits });
+      });
+    });
+    if (!result.ok) return sendJson(res, 502, result);
+    return sendJson(res, 200, result);
+  } catch (error) {
+    return sendJson(res, 502, { ok: false, error: error.message });
+  }
+}
+
+async function apiLingxiModels(res) {
+  try {
+    const resp = await lingxiFetch("/api/aioffice/v1/sessions/plans");
+    const text = await resp.text();
+    return sendJson(res, resp.ok ? 200 : resp.status, { ok: resp.ok, status: resp.status, data: text.slice(0, 20000) });
+  } catch (error) {
+    return sendJson(res, 400, { ok: false, error: error.message, code: error.code });
+  }
+}
+
+async function apiLingxiBalance(res) {
+  try {
+    const resp = await lingxiFetch("/api/public/v1/credits/balance?credit_type=total");
+    const text = await resp.text();
+    return sendJson(res, resp.ok ? 200 : resp.status, { ok: resp.ok, status: resp.status, data: text.slice(0, 20000) });
+  } catch (error) {
+    return sendJson(res, 400, { ok: false, error: error.message, code: error.code });
+  }
+}
+
+
+// ---------- OpenAI-compatible 适配层（给只能填 API 的 Agent 用） ----------
+async function apiV1Models(res) {
+  const profiles = config.modelProfiles || {};
+  const list = [
+    { id: "api", object: "model", created: 0, owned_by: "local-gateway", label: "自定义 API" },
+    { id: "wps-ai", object: "model", created: 0, owned_by: "wps-load-in-bridge", label: "官方 WPS AI（需加载项桥）" },
+    { id: "lingxi", object: "model", created: 0, owned_by: "wps-lingxi", label: "WPS 灵犀 Cowork" }
+  ];
+  for (const [key, value] of Object.entries(profiles)) {
+    if (key !== "api") list.push({ id: key, object: "model", created: 0, owned_by: value.provider || "openai-compatible" });
+  }
+  return sendJson(res, 200, { object: "list", data: list });
+}
+
+async function apiV1Chat(req, res) {
+  const body = await readJson(req);
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  const lastUser = [...messages].reverse().find((m) => m && m.role === "user");
+  const prompt = lastUser ? (typeof lastUser.content === "string" ? lastUser.content : JSON.stringify(lastUser.content)) : "";
+  if (!prompt) return sendJson(res, 400, { error: { message: "messages 中缺少 user 内容", type: "invalid_request_error" } });
+
+  const modelId = String(body.model || "api");
+  const id = "chatcmpl-" + Date.now();
+  const created = Math.floor(Date.now() / 1000);
+
+  try {
+    let reply = "";
+    if (modelId === "wps-ai" || modelId === "lingxi") {
+      // 通过本地回环调用桥/灵犀端点，复用现有逻辑
+      const endpoint = modelId === "wps-ai" ? "/api/ai-bridge/chat" : "/api/lingxi/chat";
+      const payload = modelId === "wps-ai" ? { prompt, app: "wps" } : { text: prompt };
+      const r = await fetch(`http://${host}:${port}${endpoint}`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload)
+      });
+      const j = await r.json();
+      if (!r.ok || !j.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      reply = j.text || "";
+    } else {
+      const model = selectedModel(body);
+      const plan = await callModel({ ...config, model }, messages);
+      reply = String(plan.reply || "");
+    }
+    if (body.stream) {
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
+      const chunk = { id, object: "chat.completion.chunk", created, model: modelId, choices: [{ index: 0, delta: { role: "assistant", content: reply }, finish_reason: null }] };
+      res.write("data: " + JSON.stringify(chunk) + "\n\n");
+      const done = { id, object: "chat.completion.chunk", created, model: modelId, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] };
+      res.write("data: " + JSON.stringify(done) + "\n\n");
+      res.write("data: [DONE]\n\n");
+      return res.end();
+    }
+    return sendJson(res, 200, {
+      id, object: "chat.completion", created, model: modelId,
+      choices: [{ index: 0, message: { role: "assistant", content: reply }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
+    });
+  } catch (error) {
+    return sendJson(res, 502, { error: { message: error.message, type: "upstream_error" } });
+  }
+}
+
+/* ---------- 官方「历史会话」侧栏 V5 端点（stage29 / 阶段 6，闭合验收 #9） ----------
+ * 为什么走我们网关：kwebaihistorysession entry.js getBaseUrlV5() → service "aiapichatserverv5"
+ *   → 命中 P0 改写（ksolite!KDomainMgr::getDomainUrl → 127.0.0.1:8788）。
+ * 此前网关缺路由 → 落到 serveStatic 404 → 侧栏「网络异常」。
+ * 协议（entry.js 静态实测）：
+ *   getSessionsV5 @749844  读 res.data.items / res.data.total，逐项 sessionV5ToV3
+ *   getMessagesV5 @750600  读 res.data.items / res.data.total，逐项 messageV5ToV3
+ *   getAggregatedMessagesV5 以 offset += list.length 循环到 total → total 必须精确
+ *   getSessionList 丢弃 msg_list 为空的会话 → list 只返回有已完成回复的会话
+ * 数据源：history-store（.cache/ai-sessions.json，cowork 每轮 user/assistant 入库）。
+ * DSH_HISTORY_PASSTHROUGH=1 时改为经 cowork-passthrough.mjs 转发官方（wps_sid 仅内存注入，
+ * 日志只走 redactUrl）。默认关闭：本地实现优先。 */
+const HISTORY_PASSTHROUGH = process.env.DSH_HISTORY_PASSTHROUGH === "1";
+const HISTORY_ROUTE = /^\/office\/v5\/ai\/sessions(?:\/(list|history\/list|create|close)|\/([^/]+)\/history\/([^/]+)\/(feedback|delete))$/;
+
+/** V5 信封：{code:0, result:"success", msg:"", data}。items/total 同时平铺到顶层，
+ *  兼容 SDK request() 返回「axios 响应」或「响应体」两种解包层级（n.data 取值点不同）。 */
+function v5Envelope(data) {
+  const flat = {};
+  if (data && Array.isArray(data.items)) {
+    flat.items = data.items;
+    flat.total = data.total;
+  }
+  return { code: 0, result: "success", msg: "", data, ...flat };
+}
+
+async function apiHistory(req, res, m) {
+  /* 加密请求（x-encryption-algorithm）：用本地 RSA 私钥解出 AES 参数后解密正文（见 ai-encryption.mjs）。 */
+  let body = {};
+  let encCtx = null;
+  const rawText = await readText(req);
+  if (req.headers["x-encryption-algorithm"]) {
+    try {
+      const dec = await decryptRequest(req, rawText);
+      if (dec?.body) {
+        body = dec.body;
+        encCtx = dec.ctx;
+        console.log(`[history] decrypted ${m[0]} (${dec.ctx.algorithm}/${dec.ctx.rsa}) ok`);
+      } else {
+        console.log(`[history] encrypted request ${m[0]} could not be decrypted: ${dec?.error || "unknown"} -> plaintext fallback`);
+      }
+    } catch (e) {
+      console.log(`[history] decrypt error ${m[0]}: ${e && e.message}`);
+    }
+  } else {
+    try { body = rawText ? JSON.parse(rawText) : {}; } catch { body = {}; }
+  }
+  const finish = (payload) => {
+    const text = JSON.stringify(payload, null, 2);
+    const enc = encCtx ? encryptResponse(text, encCtx) : null;
+    if (!enc) return sendJson(res, 200, payload);
+    res.writeHead(200, { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*" });
+    return res.end(enc);
+  };
+  if (m[1] === "list") {
+    return finish(v5Envelope(await listSessions(body)));
+  }
+  if (m[1] === "history/list") {
+    return finish(v5Envelope(await listMessages(body)));
+  }
+  if (m[1] === "create") {
+    // 真实请求体：{filter:{product,component,client_type,carrier,entry}, scene:{type,id,symbol}}
+    const rec = await createSessionRecord({ source: "aigc", scene: body.scene, filter: body.filter });
+    return finish({ code: 0, result: "success", msg: "", data: { session_id: rec.session_id }, session_id: rec.session_id });
+  }
+  if (m[1] === "close") {
+    const sid = String(body.session_id || body.chat_sess_id || body.params?.session_id || "");
+    const rec = sid ? await closeSessionRecord(sid) : null;
+    return finish({ code: 0, result: "success", msg: rec ? "" : "session not found (ignored)", data: {} });
+  }
+  const sid = decodeURIComponent(m[2] || "");
+  const hid = decodeURIComponent(m[3] || "");
+  if (m[4] === "feedback") {
+    const fb = await setFeedbackRecord(sid, hid, body);
+    return finish({ code: 0, result: "success", msg: fb ? "" : "history not found (ignored)", data: fb ? { ...fb } : {} });
+  }
+  // delete（侧栏消息悬停「删除」）：标记 deleted，不再出现在 history/list
+  const ok = await deleteHistoryRecord(sid, hid);
+  return finish({ code: 0, result: "success", msg: ok ? "" : "history not found (ignored)", data: {} });
+}
+
+/** 应用层透传到官方端点（COWORK_PASSTHROUGH 兜底 / DSH_HISTORY_PASSTHROUGH 共用）。
+ *  wps_sid 只在内存中由 withWpsSid 注入上游 URL；日志一律 redactUrl，不记录请求头/Cookie。 */
+async function forwardOfficial(req, res, pathname, url) {
+  try {
+    const { forwardHttp, logReal, redactUrl, withWpsSid } = await import("./cowork-passthrough.mjs");
+    const chunks = [];
+    for await (const c of (req.__tee || req)) chunks.push(c);
+    const bodyText = Buffer.concat(chunks).toString("utf8");
+    const fwd = {};
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (/^host$|^content-length$|^accept-encoding$/i.test(k)) continue;
+      fwd[k] = v;
+    }
+    const up = await forwardHttp(req, {
+      path: withWpsSid(pathname + url.search, req.headers.cookie),
+      method: req.method, bodyText: bodyText || null, headers: fwd
+    });
+    await logReal({ dir: "http", url: redactUrl(pathname + url.search), method: req.method, status: up.status, body: up.body.toString("utf8").slice(0, 8000) });
+    res.writeHead(up.status, {
+      "content-type": up.headers["content-type"] || "application/json; charset=utf-8",
+      "access-control-allow-origin": "*"
+    });
+    return res.end(up.body);
+  } catch (e) {
+    return sendJson(res, 502, { code: 1, result: "error", msg: String(e && e.message) });
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url || "/", `http://${host}:${port}`);
+  const pathname = url.pathname;
+
+  // ---- WPS AI 流量全量记录（stage25）：记录 WPS 侧打到网关的每一个请求 ----
+  // 目的：定位「会话创建失败」等前置接口，字段名/顺序以真实样本为准，不做盲改。
+  // 落盘：hook/wps_requests.jsonl（仅本地；请求头中的 Cookie / token 一律脱敏）
+  const shouldLog = !pathname.startsWith("/api/") && !pathname.startsWith("/v1/")
+    && !pathname.startsWith("/addins/") && !pathname.startsWith("/favicon");
+  let tee = null;
+  if (shouldLog) {
+    const { PassThrough } = await import("node:stream");
+    tee = new PassThrough();
+    const chunks = [];
+    tee.on("data", (c) => chunks.push(c));
+    tee.on("end", () => {
+      try {
+        const bodyText = Buffer.concat(chunks).toString("utf8");
+        const hdr = {};
+        for (const [k, v] of Object.entries(req.headers)) {
+          hdr[k] = /cookie|token|authorization|sid|secret|key/i.test(k.toLowerCase())
+            ? "<redacted>"
+            : (Array.isArray(v) ? v.join(",") : v);
+        }
+        appendFile(WPS_REQ_LOG, JSON.stringify({
+          at: new Date().toISOString(),
+          method: req.method,
+          url: redactUrl(req.url),
+          headers: hdr,
+          body: bodyText.slice(0, 20000)
+        }) + "\n", "utf8").catch(() => {});
+      } catch { /* ignore */ }
+    });
+    req.pipe(tee);          // tee 只是旁路，不消费原始 req
+    req.__tee = tee;        // readJson 优先读 __tee，保证拿到完整 body
+    // 若下游路由不读 body（如 GET / 静态），响应结束后把 tee 排空，保证 'end' 触发、日志落盘
+    res.on("finish", () => { try { tee.resume(); } catch { /* ignore */ } });
+  }
+
+  try {
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
+        "access-control-allow-headers": CORS_ALLOW_HEADERS,
+        "access-control-max-age": "86400"
+      });
+      return res.end();
+    }
+    const rawPath = decodeURIComponent(url.pathname);
+
+    /* ---------- WPS AI 独立生成面板（cowork_wps_agent_local）----------
+     * 协议来源：kwpsblankgenerate/res/dist/js/chunk-vendors.js 静态实测。
+     * 端点见 cowork-bridge.mjs 头注释。
+     * COWORK_PASSTHROUGH=1 时：sessions 直接转发到官方端点（用于采集真实响应样本），
+     * 不改写、不落本地会话。 */
+    const PASSTHROUGH = process.env.COWORK_PASSTHROUGH === "1";
+    if (pathname === "/office/v5/ai/cowork/sessions" && req.method === "POST") {
+      if (PASSTHROUGH) {
+        try {
+          const { forwardHttp, logReal, redactUrl, withWpsSid } = await import("./cowork-passthrough.mjs");
+          const raw = JSON.stringify(await readJson(req));
+          const fwd = {};
+          for (const [k, v] of Object.entries(req.headers)) {
+            if (/^host$|^content-length$|^accept-encoding$/i.test(k)) continue;
+            fwd[k] = v;
+          }
+          const up = await forwardHttp(req, {
+            path: withWpsSid("/office/v5/ai/cowork/sessions", req.headers.cookie),
+            method: "POST", bodyText: raw, headers: fwd
+          });
+          await logReal({ dir: "http", url: redactUrl("/office/v5/ai/cowork/sessions"), status: up.status, body: up.body.toString("utf8").slice(0, 8000) });
+          res.writeHead(up.status, {
+            "content-type": "application/json; charset=utf-8",
+            "access-control-allow-origin": "*",
+            "access-control-allow-headers": "content-type, authorization, x-request-id, x-client-request-id, product-name, intention-code, x-action-id, x-official-version, x-client-component, x-client-product, x-pop-token"
+          });
+          return res.end(up.body);
+        } catch (e) {
+          return sendJson(res, 502, { code: 1, result: "error", msg: String(e && e.message) });
+        }
+      }
+      const id = createCoworkSession();
+      return sendJson(res, 200, { code: 0, result: "success", msg: "", data: { session_id: id } });
+    }
+    if (/^\/office\/v5\/ai\/cowork\/sessions\/[^/]+\/completions$/.test(pathname) && req.method === "DELETE") {
+      // /office/v5/ai/cowork/sessions/{sid}/completions -> segments: ["","office","v5","ai","cowork","sessions",sid,"completions"]
+      const sid = decodeURIComponent(pathname.split("/")[6] || "");
+      await dropSession(sid, {
+        persistPartial: async ({ text }) => await persistPartialViaWatcher(text)
+      });
+      return sendJson(res, 200, { code: 0, result: "success", msg: "", data: {} });
+    }
+    if (pathname === "/office/v5/ai/cowork/completion/apply" && req.method === "POST") {
+      // 前端 gt()：把生成结果应用到文档。本地路径下前端自己插入，这里只回成功。
+      return sendJson(res, 200, {
+        code: 0, result: "success", msg: "",
+        data: { session_id: "", group_id: "", flow_id: "", deduct_type: "", reason_code: 0, already_applied: false }
+      });
+    }
+    if (pathname === "/office/v5/ai/cowork/sessions/plans" && req.method === "GET") {
+      return sendJson(res, 200, { code: 0, result: "success", msg: "", data: { plans: [], models: [] } });
+    }
+    if (pathname === "/office/v5/ai/cowork/upload_url") {
+      return sendJson(res, 200, { code: 0, result: "success", msg: "not supported", data: {} });
+    }
+    const historyMatch = pathname.match(HISTORY_ROUTE);
+    if (historyMatch && req.method === "POST") {
+      if (HISTORY_PASSTHROUGH) return await forwardOfficial(req, res, pathname, url);
+      return await apiHistory(req, res, historyMatch);
+    }
+    /* 官方「历史会话」侧栏前置：加密信息。返回本地 RSA 公钥（格式同官方样本），
+     * 否则 SDK initConfig 抛 "invalid config"，侧栏在拉列表前就报「网络异常」。 */
+    if (pathname === "/office/v5/commons/security/encryption/info" && req.method === "GET") {
+      if (HISTORY_PASSTHROUGH) return await forwardOfficial(req, res, pathname, url);
+      return sendJson(res, 200, { code: 0, msg: "success", data: await getEncryptionInfo(), more: null });
+    }
+
+    /* ---------- 透传兜底：COWORK_PASSTHROUGH=1 时，任何未命中的 AI 域请求
+     * （can_use / list_purchase_info / 权限校验等）原样转发到官方端点，
+     * 保证 WPS 侧看到的网络行为与官方完全一致，只做记录不做改写。 ---------- */
+    if (PASSTHROUGH && !pathname.startsWith("/api/") && !pathname.startsWith("/v1/")
+        && !pathname.startsWith("/addins/") && pathname !== "/office/v5/ai/cowork/sessions/plans") {
+      return await forwardOfficial(req, res, pathname, url);
+    }
+
+  const p = rawPath.replace(/\/(office\/v5\/ai)?\/?$/, "");
+  if (
+    pathname === "/aigc/completions/compose" ||
+    pathname === "/office/v5/ai/aigc/completions/compose" ||
+    pathname.endsWith("/aigc/completions/compose")
+  ) {
+    return await apiWpsCompose(req, res);
+  }
+  if (pathname === "/api/health") return sendJson(res, 200, { ok: true, product: "dsh-wps-local-ai", version: "0.1.0" });
+    if (pathname === "/api/models" && req.method === "GET") {
+      const profiles = config.modelProfiles || {};
+      return sendJson(res, 200, {
+        ok: true,
+        default: "api",
+        profiles: Object.fromEntries(Object.entries(profiles).map(([key, value]) => [key, {
+          label: value.label || key,
+          provider: value.provider || "openai-compatible",
+          baseUrl: value.baseUrl || "",
+          name: value.name || ""
+        }]))
+      });
+    }
+    if (pathname === "/api/status" && req.method === "GET") return await apiStatus(res);
+    if (pathname === "/api/hook-status" && req.method === "GET") return await apiHookStatus(res);
+    if (pathname === "/api/diag13" && req.method === "POST") {
+      const body = await readJsonSafe(req);
+      try { await appendFile(DIAG13_LOG, JSON.stringify({ at: new Date().toISOString(), ...body }) + "\n", "utf8"); } catch { /* ignore */ }
+      return sendJson(res, 200, { ok: true, log: DIAG13_LOG });
+    }
+    if (pathname === "/api/diag") return await apiDiag(req, res);
+    if (pathname === "/api/office" && req.method === "POST") return await apiOffice(req, res);
+    if (pathname === "/api/chat" && req.method === "POST") return await apiChat(req, res);
+    if (pathname === "/api/ai-bridge/poll" && req.method === "GET") return bridgePoll(res, url.searchParams.get("wait"));
+    if (pathname === "/api/ai-bridge/result" && req.method === "POST") return await apiBridgeResult(req, res);
+    if (pathname === "/api/ai-bridge/chat" && req.method === "POST") return await apiBridgeChat(req, res);
+    if (pathname === "/api/ai-bridge/status" && req.method === "GET") return sendJson(res, 200, { ok: true, online: bridgeOnline(), lastPollAt: bridgeState.lastPollAt, lastResultAt: bridgeState.lastResultAt, pending: bridgeState.tasks.length, waiters: bridgeState.waiters.length });
+    if (pathname === "/api/lingxi/chat" && req.method === "POST") return await apiLingxiChat(req, res);
+    if (pathname === "/api/lingxi/models" && req.method === "GET") return await apiLingxiModels(res);
+    if (pathname === "/api/lingxi/balance" && req.method === "GET") return await apiLingxiBalance(res);
+    if (pathname === "/api/history/sessions" && req.method === "GET") return sendJson(res, 200, { ok: true, sessions: await exportHistoryRecords() });
+    if (pathname === "/api/history/list" && req.method === "POST") return sendJson(res, 200, { ok: true, ...(await listSessions(await readJsonSafe(req))) });
+    if (pathname === "/api/history/messages" && req.method === "POST") return sendJson(res, 200, { ok: true, ...(await listMessages(await readJsonSafe(req))) });
+    if (pathname === "/v1/models" && req.method === "GET") return await apiV1Models(res);
+    if (pathname === "/v1/chat/completions" && req.method === "POST") return await apiV1Chat(req, res);
+    return await serveStatic(req, res, pathname);
+  } catch (error) {
+    return sendJson(res, 500, { ok: false, error: error.message });
+  }
+});
+
+/* ---------- WebSocket upgrade：WPS AI 独立生成面板 ----------
+ * 客户端路径（chunk-vendors.js wt() 实测）：
+ *   /office/v5/ai/cowork/sessions/{sessionId}/completions/ws?trace_init=1&...
+ * 注意：必须在 http.createServer 的 request 之外处理，因为 upgrade 事件不会走普通请求。
+ */
+server.on("upgrade", (req, socket, head) => {
+  try {
+    const url = new URL(req.url || "/", `http://${host}:${port}`);
+    if (!isCoworkWsPath(url.pathname)) {
+      socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
+      return;
+    }
+    handleCoworkWs(req, socket, head, {
+      callModel,
+      config,
+      withResolvedApiKey,
+      getModel: () => selectedModel({ modelProfile: process.env.DSH_COWORK_MODEL_PROFILE || "api" })
+    })
+      .catch((e) => {
+        try { socket.end("HTTP/1.1 500 Internal Server Error\r\n\r\n"); } catch { /* ignore */ }
+        console.error("[cowork-ws] error:", e && e.message);
+      });
+  } catch (e) {
+    try { socket.end("HTTP/1.1 400 Bad Request\r\n\r\n"); } catch { /* ignore */ }
+  }
+});
+
+server.on("error", (err) => {
+  if (err && err.code === "EADDRINUSE") {
+    // 端口被占：探测是不是本网关已在跑
+    fetch(`http://127.0.0.1:${port}/api/health`)
+      .then((r) => r.json())
+      .then((j) => {
+        if (j && j.product === "dsh-wps-local-ai") {
+          console.log(`[dsh-wps-local-ai] gateway already running on :${port} — reusing, exit(0)`);
+          process.exit(0);
+        } else {
+          console.error(`[dsh-wps-local-ai] port :${port} occupied by other service — exit(2). 换端口: set GATEWAY_PORT=<p> 后重启`);
+          process.exit(2);
+        }
+      })
+      .catch(() => {
+        console.error(`[dsh-wps-local-ai] port :${port} occupied, probe failed — exit(2)`);
+        process.exit(2);
+      });
+    return;
+  }
+  console.error(`[dsh-wps-local-ai] server error: ${err && err.message}`);
+});
+
+/* stage29 诊断：记录裸连接 / 协议错误 / 100-continue，用于判断宿主 httpRequest 是否连到了网关
+ * （例如宿主对 127.0.0.1:8788 发 TLS ClientHello 会被 HTTP 解析器拒绝并触发 clientError）。 */
+let connSeq = 0;
+const CONN_LOG = process.env.DSH_CONN_LOG === "1";
+server.on("connection", (socket) => {
+  if (!CONN_LOG) return;
+  const id = ++connSeq;
+  socket.once("data", (chunk) => {
+    const first = chunk[0];
+    const kind = first === 0x16 ? "TLS-ClientHello" : (first >= 0x20 && first < 0x7f ? "text" : "binary");
+    const preview = kind === "text" ? String(chunk.subarray(0, 60)).replace(/[\r\n]+/g, " ") : "";
+    console.log(`[conn#${id}] ${socket.remoteAddress}:${socket.remotePort} ${kind} ${preview}`);
+  });
+  socket.on("error", (e) => console.log(`[conn#${id}] socket error ${e && e.code}`));
+});
+server.on("clientError", (err, socket) => {
+  console.log(`[clientError] ${err && err.code} ${String(err && err.message).slice(0, 120)} from ${socket && socket.remotePort}`);
+});
+server.on("checkContinue", (req, res) => {
+  console.log(`[checkContinue] ${req.method} ${req.url}`);
+  res.writeContinue();
+  server.emit("request", req, res);
+});
+
+server.listen(port, host, () => {
+  console.log(`[dsh-wps-local-ai] listening http://${host}:${port}`);
+  console.log(`[dsh-wps-local-ai] WPS base: http://${host}:${port}/addins/wps/`);
+});
+
+/* 关停时把历史库刷盘（Ctrl+C / SIGTERM），避免防抖窗口内的最后一轮丢失。 */
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, async () => {
+    try { await flushHistoryNow(); } catch { /* ignore */ }
+    process.exit(0);
+  });
+}

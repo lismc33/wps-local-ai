@@ -1,0 +1,23 @@
+{
+  "port": 8788,
+  "host": "127.0.0.1",
+  "suite": "wps",
+  "allowWrite": true,
+  "model": {
+    "provider": "openai-compatible",
+    "baseUrl": "https://api.example.com/v1",
+    "apiKey": "sk-replace-me",
+    "name": "model-name",
+    "temperature": 0.2
+  },
+  "modelProfiles": {
+    "api": {
+      "label": "API",
+      "provider": "openai-compatible",
+      "baseUrl": "http://127.0.0.1:11434/v1",
+      "apiKey": "",
+      "name": "qwen2.5:14b",
+      "temperature": 0.2
+    }
+  }
+}
