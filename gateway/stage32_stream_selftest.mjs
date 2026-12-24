@@ -1,10 +1,60 @@
 // stage32_stream_selftest.mjs - isolated self-test for callModel(onDelta) SSE + streamHtmlChunk boundaries.
-// Usage: node stage32_stream_selftest.mjs  (reads ../gateway/config.json, never writes WPS or hook logs)
+// Usage: node stage32_stream_selftest.mjs  (uses an in-process mock OpenAI SSE server by default;
+// set DSH_STAGE32_LIVE=1 to test against ../gateway/config.json instead; never writes WPS or hook logs)
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { callModel } from "../gateway/model-client.mjs";
 
-const config = JSON.parse(await readFile(new URL("../gateway/config.json", import.meta.url), "utf8"));
-const model = { ...(config.modelProfiles?.api || config.model) };
+let mockServer = null;
+let model;
+if (process.env.DSH_STAGE32_LIVE === "1") {
+  const config = JSON.parse(await readFile(new URL("../gateway/config.json", import.meta.url), "utf8"));
+  model = { ...(config.modelProfiles?.api || config.model) };
+} else {
+  const sseChunks = [
+    "## 清晨\n\n",
+    "雨把城市洗成**透明**的贝壳，",
+    "街道倒映着微亮的天色。\n\n",
+    "- 第一行：微风拂过窗台\n",
+    "- 第二行：纸页安静展开\n\n",
+    "这是一段用于验证 SSE 增量流式回调的测试正文。"
+  ];
+  mockServer = createServer((req, res) => {
+    if (req.url && req.url.includes("/chat/completions")) {
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
+      let idx = 0;
+      const timer = setInterval(() => {
+        if (idx >= sseChunks.length) {
+          clearInterval(timer);
+          res.write("data: [DONE]\n\n");
+          res.end();
+          return;
+        }
+        const payload = {
+          id: "chatcmpl-stage32-mock",
+          object: "chat.completion.chunk",
+          choices: [{ index: 0, delta: { content: sseChunks[idx++] }, finish_reason: null }]
+        };
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      }, 10);
+      return;
+    }
+    res.writeHead(404);
+    res.end("not found");
+  });
+  await new Promise((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
+  const port = mockServer.address().port;
+  model = {
+    provider: "openai-compatible",
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    apiKey: "stage32-mock-key",
+    name: "stage32-mock-sse",
+    temperature: 0.2
+  };
+}
+
+try {
 const deltas = [];
 let streamed = "";
 const t0 = Date.now();
@@ -16,8 +66,10 @@ const plan = await callModel({ model }, [
   onDelta: (d) => { if (!firstDeltaAt) firstDeltaAt = Date.now(); deltas.push(d); streamed += d; }
 });
 const dt = Date.now() - t0;
+assert.ok(deltas.length > 1, `expected multiple SSE deltas, got ${deltas.length}`);
+assert.equal(streamed, plan.reply, "streamed text must equal plan.reply");
 console.log(JSON.stringify({
-  ok: true, ms: dt, firstDeltaMs: firstDeltaAt - t0, deltaCount: deltas.length,
+  ok: true, mode: mockServer ? "isolated-mock-sse" : "live", ms: dt, firstDeltaMs: firstDeltaAt - t0, deltaCount: deltas.length,
   streamedLen: streamed.length, replyLen: String(plan.reply || "").length,
   same: streamed === plan.reply,
   first3: deltas.slice(0, 3), last3: deltas.slice(-3)
@@ -62,5 +114,11 @@ for (const size of [1, 7, 23, 400]) {
   const balanced = (pushed.match(/<p>/g) || []).length === (pushed.match(/<\/p>/g) || []).length
     && (pushed.match(/<ul>/g) || []).length === (pushed.match(/<\/ul>/g) || []).length
     && (pushed.match(/<li>/g) || []).length === (pushed.match(/<\/li>/g) || []).length;
+  assert.equal(balanced, true, `step=${size} must have balanced tags`);
+  assert.equal(pending.length, 0, `step=${size} must leave zero residual`);
+  if (size >= sample.length) assert.equal(pushed, reference, `step=${size} must equal reference HTML`);
   console.log(JSON.stringify({ step: size, chunks: count, equalsReference: pushed === reference, balancedTags: balanced, residual: pending.length }));
+}
+} finally {
+  if (mockServer) await new Promise((resolve) => mockServer.close(resolve));
 }

@@ -1,6 +1,6 @@
 import http from "node:http";
-import { appendFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { extname, join, normalize } from "node:path";
+import { appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { OfficeHelper } from "./helper-client.mjs";
 import { callModel } from "./model-client.mjs";
@@ -22,6 +22,9 @@ import {
   isCoworkWsPath
 } from "./cowork-bridge.mjs";
 import { decryptRequest, encryptResponse, getEncryptionInfo } from "./ai-encryption.mjs";
+import { handleEtAi, isEtAiPath } from "./et-bridge.mjs";
+import { handleWppAi, isWppAiPath } from "./wpp-bridge.mjs";
+import { handlePdfAi, isPdfAiPath } from "./pdf-bridge.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 /* 自测可用 DSH_GATEWAY_CONFIG / GATEWAY_PORT / DSH_WPS_REQ_LOG 指向临时文件，避免污染正式配置与证据日志。 */
@@ -84,6 +87,409 @@ function withResolvedApiKey(model) {
   return copy;
 }
 
+/* ---------- stage35：配置脱敏读取 / 原子热重载 / 上游探测 / 设置浮层托管 ---------- */
+const SETTINGS_OVERLAY_PATH = fileURLToPath(new URL("./settings-overlay.js", import.meta.url));
+
+function maskApiKey(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (s.length <= 4) return "****";
+  if (s.length <= 8) return `${s.slice(0, 2)}***${s.slice(-2)}`;
+  if (s.startsWith("sk-")) return `sk-***${s.slice(-4)}`;
+  return `${s.slice(0, 3)}***${s.slice(-4)}`;
+}
+
+function validateHttpUrl(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return null;
+  try {
+    const u = new URL(s);
+    if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.hostname) return null;
+    return s.replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+}
+
+async function buildMcpConfig() {
+  const runtimeNode = join(ROOT, "runtime", "node.exe");
+  let command = "node";
+  try {
+    const st = await stat(runtimeNode);
+    if (st.isFile()) command = runtimeNode;
+  } catch { /* fallback to PATH node */ }
+  return {
+    mcpServers: {
+      "wps-ai": {
+        command,
+        args: [join(ROOT, "mcp", "wps-ai-mcp.mjs")]
+      }
+    }
+  };
+}
+
+async function buildSanitizedConfig() {
+  const rawProfiles = config.modelProfiles && typeof config.modelProfiles === "object"
+    ? config.modelProfiles
+    : {};
+  const profiles = {};
+  for (const [key, value] of Object.entries(rawProfiles)) {
+    const resolved = withResolvedApiKey(value || {});
+    profiles[key] = {
+      label: String(value?.label || key),
+      provider: String(value?.provider || "openai-compatible"),
+      baseUrl: String(value?.baseUrl || ""),
+      name: String(value?.name || ""),
+      temperature: typeof value?.temperature === "number" && Number.isFinite(value.temperature) ? value.temperature : 0.2,
+      hasApiKey: Boolean(resolved.apiKey),
+      apiKeyMasked: maskApiKey(resolved.apiKey)
+    };
+  }
+  return {
+    ok: true,
+    defaultProfile: "api",
+    profiles,
+    mcpConfig: await buildMcpConfig()
+  };
+}
+
+async function apiConfigGet(res) {
+  return sendJson(res, 200, await buildSanitizedConfig());
+}
+
+async function apiConfigPost(req, res) {
+  let body;
+  try {
+    body = await readJson(req);
+  } catch {
+    return sendJson(res, 400, { ok: false, error: "请求体必须是合法 JSON" });
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return sendJson(res, 400, { ok: false, error: "请求体必须是 JSON 对象" });
+  }
+
+  const profileKey = String(body.profile || "api").trim() || "api";
+  if (profileKey === "__proto__" || profileKey === "constructor" || profileKey === "prototype") {
+    return sendJson(res, 400, { ok: false, error: "非法的 profile 名称" });
+  }
+
+  const existingProfiles = config.modelProfiles && typeof config.modelProfiles === "object"
+    ? config.modelProfiles
+    : {};
+  const existing = existingProfiles[profileKey] && typeof existingProfiles[profileKey] === "object"
+    ? existingProfiles[profileKey]
+    : {};
+
+  const rawBaseUrl = body.baseUrl !== undefined ? body.baseUrl : existing.baseUrl;
+  const normalizedBaseUrl = validateHttpUrl(rawBaseUrl);
+  if (!normalizedBaseUrl) {
+    return sendJson(res, 400, { ok: false, error: "baseUrl 必须为合法的 http:// 或 https:// URL" });
+  }
+
+  const nextName = body.name !== undefined ? String(body.name).trim() : String(existing.name || "").trim();
+  if (!nextName) {
+    return sendJson(res, 400, { ok: false, error: "模型名称 (name) 不能为空" });
+  }
+
+  let nextTemp = typeof existing.temperature === "number" && Number.isFinite(existing.temperature) ? existing.temperature : 0.2;
+  if (body.temperature !== undefined && body.temperature !== null && body.temperature !== "") {
+    const parsedTemp = Number(body.temperature);
+    if (!Number.isFinite(parsedTemp) || parsedTemp < 0 || parsedTemp > 2) {
+      return sendJson(res, 400, { ok: false, error: "temperature 必须为 0~2 之间的有效数值" });
+    }
+    nextTemp = Math.round(parsedTemp * 1000) / 1000;
+  }
+
+  const nextLabel = body.label !== undefined
+    ? (String(body.label).trim() || profileKey)
+    : String(existing.label || (profileKey === "api" ? "API" : profileKey));
+  const nextProvider = body.provider !== undefined
+    ? (String(body.provider).trim() || "openai-compatible")
+    : String(existing.provider || "openai-compatible");
+
+  /* Key 保留语义：未传 apiKey 或 keepApiKey:true 且新值为空时保留原 key；传新值则更新，clearApiKey:true 则清空。 */
+  let nextApiKey = String(existing.apiKey || "");
+  if (body.clearApiKey === true) {
+    nextApiKey = "";
+  } else if (typeof body.apiKey === "string" && body.apiKey.trim().length > 0) {
+    nextApiKey = body.apiKey.trim();
+  }
+
+  const updatedProfile = {
+    ...existing,
+    label: nextLabel,
+    provider: nextProvider,
+    baseUrl: normalizedBaseUrl,
+    apiKey: nextApiKey,
+    name: nextName,
+    temperature: nextTemp
+  };
+
+  const nextConfig = {
+    ...config,
+    modelProfiles: {
+      ...existingProfiles,
+      [profileKey]: updatedProfile
+    }
+  };
+  if (profileKey === "api" && config.model && typeof config.model === "object") {
+    nextConfig.model = {
+      ...config.model,
+      provider: nextProvider,
+      baseUrl: normalizedBaseUrl,
+      apiKey: nextApiKey,
+      name: nextName,
+      temperature: nextTemp
+    };
+  }
+
+  const dir = dirname(CONFIG_PATH);
+  const tmpPath = join(dir, `.config.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  try {
+    await mkdir(dir, { recursive: true });
+    await writeFile(tmpPath, JSON.stringify(nextConfig, null, 2) + "\n", "utf8");
+    await rename(tmpPath, CONFIG_PATH);
+  } catch (error) {
+    try { await rm(tmpPath, { force: true }); } catch { /* ignore */ }
+    return sendJson(res, 500, { ok: false, error: `配置文件写入失败: ${error.message}` });
+  }
+
+  /* 原子写入成功后原地更新内存 config，使 selectedModel / cowork WS / /api/chat / /api/models 立即生效。 */
+  if (!config.modelProfiles || typeof config.modelProfiles !== "object") {
+    config.modelProfiles = {};
+  }
+  config.modelProfiles[profileKey] = updatedProfile;
+  if (profileKey === "api" && config.model && typeof config.model === "object") {
+    Object.assign(config.model, nextConfig.model);
+  }
+
+  return sendJson(res, 200, {
+    ...(await buildSanitizedConfig()),
+    saved: true,
+    profile: profileKey
+  });
+}
+
+function extractModelIds(payload) {
+  const list = Array.isArray(payload?.data)
+    ? payload.data
+    : (Array.isArray(payload?.models) ? payload.models : (Array.isArray(payload) ? payload : []));
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const id = typeof item === "string" ? item.trim() : String(item?.id || item?.name || "").trim();
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
+}
+
+async function apiConfigTest(req, res) {
+  let body;
+  try {
+    body = await readJson(req);
+  } catch {
+    return sendJson(res, 400, { ok: false, latencyMs: 0, models: [], error: "请求体必须是合法 JSON" });
+  }
+  const profileKey = String(body?.profile || "api").trim() || "api";
+  const existing = withResolvedApiKey((config.modelProfiles || {})[profileKey] || config.model || {});
+  const rawBaseUrl = (typeof body?.baseUrl === "string" && body.baseUrl.trim())
+    ? body.baseUrl.trim()
+    : String(existing.baseUrl || "").trim();
+  const baseUrl = validateHttpUrl(rawBaseUrl);
+  if (!baseUrl) {
+    return sendJson(res, 400, { ok: false, latencyMs: 0, models: [], error: "baseUrl 必须为合法的 http:// 或 https:// URL" });
+  }
+
+  const apiKey = (typeof body?.apiKey === "string" && body.apiKey.trim())
+    ? body.apiKey.trim()
+    : String(existing.apiKey || "").trim();
+  const modelName = (typeof body?.name === "string" && body.name.trim())
+    ? body.name.trim()
+    : String(existing.name || "").trim();
+
+  const scrub = (s) => {
+    let out = String(s || "");
+    if (apiKey) out = out.split(apiKey).join("<redacted>");
+    return out;
+  };
+
+  const t0 = Date.now();
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 10000);
+  const headers = {
+    accept: "application/json",
+    ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {})
+  };
+
+  try {
+    let fallbackReason = "";
+    try {
+      const resp = await fetch(`${baseUrl}/models`, { method: "GET", headers, signal: ac.signal });
+      const text = await resp.text();
+      if (resp.ok) {
+        let parsed = null;
+        try { parsed = JSON.parse(text); } catch { /* fallback below */ }
+        if (parsed !== null) {
+          const models = extractModelIds(parsed);
+          return sendJson(res, 200, {
+            ok: true,
+            latencyMs: Date.now() - t0,
+            models,
+            via: "models",
+            message: models.length ? `连接成功，获取到 ${models.length} 个模型` : "连接成功（上游返回空模型列表）"
+          });
+        }
+        fallbackReason = "models 响应非 JSON";
+      } else if (resp.status === 401 || resp.status === 403) {
+        return sendJson(res, 200, {
+          ok: false,
+          latencyMs: Date.now() - t0,
+          models: [],
+          message: `鉴权失败 (HTTP ${resp.status})`,
+          error: scrub(`HTTP ${resp.status}: ${text.slice(0, 200)}`)
+        });
+      } else {
+        fallbackReason = `GET /models HTTP ${resp.status}`;
+      }
+    } catch (err) {
+      const msg = ac.signal.aborted
+        ? "请求超时 (10s)"
+        : scrub(err?.cause?.message || err?.message || String(err));
+      return sendJson(res, 200, {
+        ok: false,
+        latencyMs: Date.now() - t0,
+        models: [],
+        message: `连接失败: ${msg}`,
+        error: msg
+      });
+    }
+
+    /* 上游可达但不支持 /models 时，回退极简 POST /chat/completions 探测连通性。 */
+    const probeModel = modelName || "gpt-3.5-turbo";
+    const resp2 = await fetch(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: probeModel,
+        messages: [{ role: "user", content: "hi" }],
+        max_tokens: 1,
+        temperature: 0
+      }),
+      signal: ac.signal
+    });
+    const text2 = await resp2.text();
+    if (resp2.ok) {
+      return sendJson(res, 200, {
+        ok: true,
+        latencyMs: Date.now() - t0,
+        models: modelName ? [modelName] : [],
+        via: "chat/completions",
+        message: `连接成功（${fallbackReason}，已通过 chat/completions 验证）`
+      });
+    }
+    return sendJson(res, 200, {
+      ok: false,
+      latencyMs: Date.now() - t0,
+      models: [],
+      message: `上游返回 HTTP ${resp2.status}`,
+      error: scrub(`${fallbackReason}; chat/completions HTTP ${resp2.status}: ${text2.slice(0, 200)}`)
+    });
+  } catch (err) {
+    const msg = ac.signal.aborted
+      ? "请求超时 (10s)"
+      : scrub(err?.cause?.message || err?.message || String(err));
+    return sendJson(res, 200, {
+      ok: false,
+      latencyMs: Date.now() - t0,
+      models: [],
+      message: `连接失败: ${msg}`,
+      error: msg
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* ---------- v1.1.1：最近一次本地模型回复（纯文本，供浮层「复制本次结果」一键复制） ---------- */
+let lastReplyRecord = null; // { text: string, at: string, source: string }
+
+function recordLastReply(text, source = "local") {
+  const clean = String(text ?? "").trim();
+  if (!clean) return;
+  lastReplyRecord = {
+    text: clean,
+    at: new Date().toISOString(),
+    source: String(source || "local")
+  };
+}
+
+async function getLastReplyFallbackFromHistory() {
+  try {
+    const first = await listMessages({ offset: 0, count: 200 });
+    let items = Array.isArray(first?.items) ? first.items : [];
+    const total = Number(first?.total || items.length);
+    if (total > items.length) {
+      const tailOffset = Math.max(0, total - 200);
+      const tail = await listMessages({ offset: tailOffset, count: 200 });
+      if (Array.isArray(tail?.items)) items = tail.items;
+    }
+    let best = null;
+    let bestTs = -1;
+    for (const it of items) {
+      const msg = it?.history?.message;
+      if (!msg || msg.role !== "assistant") continue;
+      const text = String(msg.content || "").trim();
+      if (!text) continue;
+      const ts = Number(it?.history?.created_at || 0);
+      if (ts >= bestTs) {
+        bestTs = ts;
+        best = {
+          text,
+          at: ts > 0 ? new Date(ts).toISOString() : null,
+          source: String(it?.session?.source || "history")
+        };
+      }
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}
+
+async function apiLastReply(res) {
+  let rec = lastReplyRecord;
+  if (!rec) {
+    rec = await getLastReplyFallbackFromHistory();
+  }
+  if (!rec || !rec.text) {
+    return sendJson(res, 200, { ok: true, hasReply: false, text: "", at: null, source: null });
+  }
+  return sendJson(res, 200, {
+    ok: true,
+    hasReply: true,
+    text: rec.text,
+    at: rec.at || null,
+    source: rec.source || null
+  });
+}
+
+async function apiSettingsOverlayJs(res) {
+  try {
+    const body = await readFile(SETTINGS_OVERLAY_PATH, "utf8");
+    res.writeHead(200, {
+      "content-type": "text/javascript; charset=utf-8",
+      "cache-control": "no-store",
+      "access-control-allow-origin": "*"
+    });
+    return res.end(body);
+  } catch (error) {
+    return sendJson(res, 404, { ok: false, error: `settings-overlay.js unavailable: ${error.message}` });
+  }
+}
+
 /* CORS：allow-headers 必须覆盖 WPS 各面板实际发送的自定义头（否则预检失败、面板报「网络异常」）。
  * 来源：kwebaihistorysession entry.js getAiServerHeadersV5() + wps_requests.jsonl 真实请求头。 */
 const CORS_ALLOW_HEADERS = [
@@ -93,7 +499,7 @@ const CORS_ALLOW_HEADERS = [
   "x-client-channel", "x-client-language", "x-client-lang", "x-client-device-id",
   "x-client-hdid1", "x-client-hdid3", "x-pop-token", "x-cc-product", "x-component",
   "x-device-id", "x-product", "x-api-ver", "x-heartbeat", "x-event-type", "event_type",
-  "x-encryption-algorithm", "x-encryption-param", "x-encryption-app-key", "x-encryption-id",
+  "x-encryption-algorithm", "x-encryption-param", "x-encryption-app-key", "x-encryption-id", "x-encryption-public-key",
   "client-type", "open_position", "traceparent", "baggage"
 ].join(", ");
 
@@ -133,6 +539,11 @@ async function apiHookStatus(res) {
   let wpsPidSetAt = 0;
   async function getWpsPidSet() {
     if (wpsPidSet && Date.now() - wpsPidSetAt < 10000) return wpsPidSet;
+    if (process.env.DSH_TEST_WPS_PIDS !== undefined) {
+      const set = new Set(String(process.env.DSH_TEST_WPS_PIDS).split(",").map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n > 0));
+      wpsPidSet = set; wpsPidSetAt = Date.now();
+      return set;
+    }
     try {
       const { execFile } = await import("node:child_process");
       const { promisify } = await import("node:util");
@@ -148,11 +559,16 @@ async function apiHookStatus(res) {
       return null;   // 探测失败 → 调用方退化为「仅存活」判定
     }
   }
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
   const aliveWps = async (pid) => {
     if (!alive(pid)) return false;
     const set = await getWpsPidSet();
     return set ? set.has(pid) : true;
   };
+  const liveWpsSet = await getWpsPidSet();
+  out.wpsRunning = liveWpsSet ? liveWpsSet.size > 0 : null;
+  out.wpsCount = liveWpsSet ? liveWpsSet.size : null;
+
   try {
     const pidText = await readFile(join(HOOK_DIR, "hook.pid"), "utf8").catch(() => "");
     out.runnerPid = Number((pidText || "").trim()) || null;
@@ -161,7 +577,6 @@ async function apiHookStatus(res) {
   const wdLines = wdLog.split(/\r?\n/).filter(Boolean);
   const lastWd = wdLines.length ? wdLines[wdLines.length - 1] : "";
   /* 以最近一次 started/stopped 的先后判断；再用该 pid 是否存活校正（不依赖 WMI）。 */
-  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
   const lastStartIdx = wdLines.map((l) => /started pid=/.test(l)).lastIndexOf(true);
   const lastStopIdx = wdLines.map((l) => /stopped pid=/.test(l)).lastIndexOf(true);
   out.watchdog = lastStartIdx > lastStopIdx ? "running (inferred from log)" : (lastStopIdx >= 0 ? "stopped" : "unknown");
@@ -179,8 +594,37 @@ async function apiHookStatus(res) {
   } else {
     out.runnerAlive = false;
   }
-  if (!out.runnerAlive) warnings.push("hook runner is NOT running (new AI webviews will resolve to the official cloud)");
-  if (String(out.watchdog).startsWith("stopped")) warnings.push("watchdog is stopped (nobody relaunches the hook automatically)");
+
+  /* ---- watchdog heartbeat (stage33/34)：hook_watchdog.heartbeat 文件 pid 存活且时间戳 <= 60s ---- */
+  try {
+    const hb = JSON.parse((await readFile(join(HOOK_DIR, "hook_watchdog.heartbeat"), "utf8")).replace(/^\uFEFF/, ""));
+    const ts = Date.parse(String(hb.tsUtc || ""));           // ISO-8601 UTC string from the watchdog
+    const ageMs = Number.isFinite(ts) ? Date.now() - ts : NaN;
+    const hbPid = Number(hb.pid) || null;
+    const pidOk = !!hbPid && alive(hbPid);
+    const fresh = Number.isFinite(ageMs) && ageMs >= -5000 && ageMs <= 60000;
+    const hbRunnerPid = Number.isFinite(Number(hb.runnerPid)) ? Number(hb.runnerPid) : 0;
+    const hbWpsRunning = typeof hb.wpsRunning === "boolean" ? hb.wpsRunning : null;
+    const hbMode = typeof hb.mode === "string" ? hb.mode : null;
+    out.watchdogHeartbeat = {
+      pid: hbPid,
+      ageMs: Number.isFinite(ageMs) ? Math.round(ageMs) : null,
+      alive: pidOk,
+      fresh,
+      runnerPid: hbRunnerPid,
+      wpsRunning: hbWpsRunning,
+      mode: hbMode
+    };
+    if (hbPid && !pidOk) {
+      out.watchdog = "stopped (heartbeat pid is gone)";
+      warnings.push("watchdog is stopped (heartbeat pid is gone; nobody relaunches the hook automatically)");
+    } else if (pidOk && !fresh) {
+      out.watchdog = "running (heartbeat stale)";
+      warnings.push(`watchdog heartbeat stale (${Math.round(ageMs / 1000)}s > 60s; watchdog may be hung)`);
+    } else if (pidOk && fresh) {
+      out.watchdog = "running (heartbeat)";
+    }
+  } catch { out.watchdogHeartbeat = null; }
 
   /* ---- attached WPS + P0/P1/P2 counters (same parsing rules as status-hook.ps1) ---- */
   const files = (await readdir(HOOK_DIR).catch(() => []))
@@ -189,6 +633,24 @@ async function apiHookStatus(res) {
   const attached = [];
   for (const p of attachedCandidates) if (await aliveWps(p)) attached.push(p);
   out.attachedWps = [...new Set(attached)].sort((a, b) => a - b);
+
+  /* ---- stage34 WPS gating standby detection ---- */
+  const hbHealthy = Boolean(out.watchdogHeartbeat && out.watchdogHeartbeat.alive && out.watchdogHeartbeat.fresh);
+  const noLiveWps = liveWpsSet ? liveWpsSet.size === 0 : (out.attachedWps.length === 0);
+  const isStandby = Boolean(hbHealthy && out.watchdogHeartbeat.mode === "idle-no-wps" && noLiveWps);
+  out.standby = isStandby;
+  out.mode = isStandby ? "idle-no-wps" : (out.watchdogHeartbeat?.mode || (out.runnerAlive ? "active" : "unknown"));
+  if (isStandby && out.watchdog === "running (heartbeat)") {
+    out.watchdog = "running (standby: idle-no-wps)";
+  }
+
+  if (!out.runnerAlive && !isStandby) {
+    warnings.push("hook runner is NOT running (new AI webviews will resolve to the official cloud)");
+  }
+  if (!out.watchdogHeartbeat && String(out.watchdog).startsWith("stopped")) {
+    warnings.push("watchdog is stopped (nobody relaunches the hook automatically)");
+  }
+
   /* 计数只统计存活进程的日志，避免历史 pid 的旧记录把 hits 虚高 */
   const liveFiles = [];
   for (const f of files) if (out.attachedWps.includes(Number(f.match(/_(\d+)\.log$/)[1]))) liveFiles.push(f);
@@ -221,18 +683,23 @@ async function apiHookStatus(res) {
       if (sc.accountPolluted) warnings.push("account service was rewritten (P0 whitelist leak)");
       if (sc.drivekdocscnPolluted) warnings.push("drivekdocscn service was rewritten (P0 whitelist leak)");
       /* stage33 一致性校验：selfcheck.pids ⊆ attachedWps ⊆ 存活 wps。
-       * selfcheck.pids 中有死 pid / 与 attachedWps 不一致 => runner 未按存活收敛或状态过期，黄色告警。 */
+       * selfcheck.pids 中有死 pid / 与 attachedWps 不一致 => runner 未按存活收敛或状态过期，黄色告警。
+       * v1.1.1：正常门控待机态（isStandby === true，即心跳健康、mode=idle-no-wps 且无存活 wps.exe）时，
+       * 上次会话残留的历史 pids 不再触发黄色 consistency WARNING；有存活 wps.exe 时保持严格告警。 */
       const scPids = Array.isArray(sc.pids) ? sc.pids.map(Number).filter(Number.isInteger) : [];
       const staleInSelfcheck = [];
       for (const p of scPids) if (!(await aliveWps(p))) staleInSelfcheck.push(p);
       const notAttached = scPids.filter((p) => !staleInSelfcheck.includes(p) && !out.attachedWps.includes(p));
-      if (staleInSelfcheck.length) warnings.push(`selfcheck.pids contains dead pid(s) ${staleInSelfcheck.join(",")} (runner self-check not converged; upgrade-masked failures possible)`);
-      if (notAttached.length) warnings.push(`selfcheck.pids not in attachedWps: ${notAttached.join(",")} (inconsistent hook state)`);
+      if (!isStandby) {
+        if (staleInSelfcheck.length) warnings.push(`selfcheck.pids contains dead pid(s) ${staleInSelfcheck.join(",")} (runner self-check not converged; upgrade-masked failures possible)`);
+        if (notAttached.length) warnings.push(`selfcheck.pids not in attachedWps: ${notAttached.join(",")} (inconsistent hook state)`);
+      }
       out.consistency = {
         selfcheckPids: scPids,
         attachedWps: out.attachedWps,
         staleInSelfcheck, notAttached,
-        consistent: staleInSelfcheck.length === 0 && notAttached.length === 0,
+        consistent: isStandby ? true : (staleInSelfcheck.length === 0 && notAttached.length === 0),
+        standby: isStandby,
         stalePids: Array.isArray(sc.stalePids) ? sc.stalePids : [],
       };
     } catch (e) {
@@ -241,27 +708,8 @@ async function apiHookStatus(res) {
     }
   } else {
     out.selfcheck = null;
-    warnings.push("selfcheck.json missing (runner has not completed startup self-check yet)");
+    if (!isStandby) warnings.push("selfcheck.json missing (runner has not completed startup self-check yet)");
   }
-  /* ---- watchdog heartbeat (stage33)：hook_watchdog.heartbeat 文件 pid 存活且时间戳 <= 60s ---- */
-  try {
-    const hb = JSON.parse((await readFile(join(HOOK_DIR, "hook_watchdog.heartbeat"), "utf8")).replace(/^\uFEFF/, ""));
-    const ts = Date.parse(String(hb.tsUtc || ""));           // ISO-8601 UTC string from the watchdog
-    const ageMs = Number.isFinite(ts) ? Date.now() - ts : NaN;
-    const hbPid = Number(hb.pid) || null;
-    const pidOk = !!hbPid && alive(hbPid);
-    const fresh = Number.isFinite(ageMs) && ageMs >= -5000 && ageMs <= 60000;
-    out.watchdogHeartbeat = { pid: hbPid, ageMs: Number.isFinite(ageMs) ? Math.round(ageMs) : null, alive: pidOk, fresh };
-    if (hbPid && !pidOk) {
-      out.watchdog = "stopped (heartbeat pid is gone)";
-      warnings.push("watchdog is stopped (heartbeat pid is gone; nobody relaunches the hook automatically)");
-    } else if (pidOk && !fresh) {
-      out.watchdog = "running (heartbeat stale)";
-      warnings.push(`watchdog heartbeat stale (${Math.round(ageMs / 1000)}s > 60s; watchdog may be hung)`);
-    } else if (pidOk && fresh) {
-      out.watchdog = "running (heartbeat)";
-    }
-  } catch { out.watchdogHeartbeat = null; }
   out.warnings = warnings;
   return sendJson(res, 200, out);
 }
@@ -327,7 +775,21 @@ function extractComposePrompt(body) {
 }
 
 async function apiWpsCompose(req, res) {
-  const raw = await readJson(req);
+  const rawText = await readText(req);
+  let raw = {};
+  let encCtx = null;
+  if (rawText && req.headers["x-encryption-algorithm"]) {
+    try {
+      const dec = await decryptRequest(req, rawText);
+      if (dec?.body) {
+        raw = dec.body;
+        encCtx = dec.ctx;
+      }
+    } catch { /* fallback to plaintext below */ }
+  }
+  if (!encCtx && rawText) {
+    try { raw = JSON.parse(rawText); } catch { raw = {}; }
+  }
   const info = extractComposePrompt(raw);
   // 原始样本落盘（仅本地，用于响应格式核对；不外传）
   try {
@@ -344,32 +806,58 @@ async function apiWpsCompose(req, res) {
 
   let reply = "";
   try {
-    // 默认用 config.model；?profile=<name> 可切换到 modelProfiles 里的档案
+    // 默认用 selectedModel（与热重载 modelProfiles.api 同源）；?profile=<name> 可切换档案
     const profileName = new URL(req.url, "http://localhost").searchParams.get("profile");
-    const model = profileName && config.modelProfiles?.[profileName]
-      ? withResolvedApiKey(config.modelProfiles[profileName])
-      : withResolvedApiKey(config.model || {});
+    const model = selectedModel({ modelProfile: profileName || process.env.DSH_COWORK_MODEL_PROFILE || "api" });
     const plan = await callModel({ ...config, model }, messages);
     reply = String(plan.reply || "");
+    recordLastReply(reply, "compose");
   } catch (error) {
     // 本地模型不可用：返回占位文本，避免 WPS 界面报错
     reply = `[本地网关] 模型调用失败：${error.message}（compose 端点已接通，请检查 gateway/config.json 模型配置）`;
   }
 
-  return sendJson(res, 200, {
+  const sessionId = info.sessionId || `compose-${Date.now()}`;
+  const msgId = info.msgId || `compose-msg-${Date.now()}`;
+  const payload = {
     code: 0,
+    result: "success",
+    msg: "",
     message: "success",
     data: {
+      stream_status: "done",
+      session_data: { session_id: sessionId },
       message_data: {
+        id: msgId,
         role: "assistant",
-        content: { full: reply, content_type: "other" },
+        content: { delta: reply, full: reply, content_type: "other" },
         msg_finished: true
       },
-      msg_id: info.msgId || "",
-      session_id: info.sessionId || "",
+      msg_id: msgId,
+      session_id: sessionId,
       request_id: new URL(req.url, "http://localhost").searchParams.get("request_id") || ""
     }
-  });
+  };
+
+  const wantStream = info.stream === true || String(req.headers.accept || "").includes("text/event-stream");
+  if (wantStream) {
+    res.writeHead(200, {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      "access-control-allow-origin": "*"
+    });
+    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    return res.end();
+  }
+
+  if (encCtx) {
+    const enc = encryptResponse(JSON.stringify(payload, null, 2), encCtx);
+    if (enc) {
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*" });
+      return res.end(enc);
+    }
+  }
+  return sendJson(res, 200, payload);
 }
 
 function event(res, type, data) {
@@ -518,6 +1006,7 @@ async function apiChat(req, res) {
     }
 
     const reply = String(plan.reply || "已完成。");
+    recordLastReply(reply, "chat");
     await appendHistory(app, sessionId, [
       { role: "user", content: prompt },
       { role: "assistant", content: reply }
@@ -823,6 +1312,7 @@ async function apiV1Chat(req, res) {
       const model = selectedModel(body);
       const plan = await callModel({ ...config, model }, messages);
       reply = String(plan.reply || "");
+      recordLastReply(reply, "v1-chat");
     }
     if (body.stream) {
       res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
@@ -1070,6 +1560,48 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { code: 0, msg: "success", data: await getEncryptionInfo(), more: null });
     }
 
+    /* ---------- 表格（Excel / ET）AI 路由（stage38 / Step 5A）---------- */
+    if (isEtAiPath(pathname)) {
+      if (PASSTHROUGH) return await forwardOfficial(req, res, pathname, url);
+      return await handleEtAi(req, res, pathname, {
+        callModel,
+        config,
+        getModel: () => selectedModel({ modelProfile: process.env.DSH_COWORK_MODEL_PROFILE || "api" }),
+        decryptRequest,
+        encryptResponse,
+        readText,
+        sendJson
+      });
+    }
+
+    /* ---------- 演示（PPT / WPP）AI 路由（stage39 / Step 5B）---------- */
+    if (isWppAiPath(pathname)) {
+      if (PASSTHROUGH) return await forwardOfficial(req, res, pathname, url);
+      return await handleWppAi(req, res, pathname, {
+        callModel,
+        config,
+        getModel: () => selectedModel({ modelProfile: process.env.DSH_COWORK_MODEL_PROFILE || "api" }),
+        decryptRequest,
+        encryptResponse,
+        readText,
+        sendJson
+      });
+    }
+
+    /* ---------- PDF 组件 AI 路由（stage40 / Step 5C）---------- */
+    if (isPdfAiPath(pathname)) {
+      if (PASSTHROUGH) return await forwardOfficial(req, res, pathname, url);
+      return await handlePdfAi(req, res, pathname, {
+        callModel,
+        config,
+        getModel: () => selectedModel({ modelProfile: process.env.DSH_COWORK_MODEL_PROFILE || "api" }),
+        decryptRequest,
+        encryptResponse,
+        readText,
+        sendJson
+      });
+    }
+
     /* ---------- 透传兜底：COWORK_PASSTHROUGH=1 时，任何未命中的 AI 域请求
      * （can_use / list_purchase_info / 权限校验等）原样转发到官方端点，
      * 保证 WPS 侧看到的网络行为与官方完全一致，只做记录不做改写。 ---------- */
@@ -1100,6 +1632,11 @@ const server = http.createServer(async (req, res) => {
         }]))
       });
     }
+    if (pathname === "/api/config" && req.method === "GET") return await apiConfigGet(res);
+    if (pathname === "/api/config" && req.method === "POST") return await apiConfigPost(req, res);
+    if (pathname === "/api/config/test" && req.method === "POST") return await apiConfigTest(req, res);
+    if (pathname === "/api/last-reply" && req.method === "GET") return await apiLastReply(res);
+    if (pathname === "/api/ui/settings-overlay.js" && req.method === "GET") return await apiSettingsOverlayJs(res);
     if (pathname === "/api/status" && req.method === "GET") return await apiStatus(res);
     if (pathname === "/api/hook-status" && req.method === "GET") return await apiHookStatus(res);
     if (pathname === "/api/diag13" && req.method === "POST") {
@@ -1144,7 +1681,8 @@ server.on("upgrade", (req, socket, head) => {
       callModel,
       config,
       withResolvedApiKey,
-      getModel: () => selectedModel({ modelProfile: process.env.DSH_COWORK_MODEL_PROFILE || "api" })
+      getModel: () => selectedModel({ modelProfile: process.env.DSH_COWORK_MODEL_PROFILE || "api" }),
+      recordLastReply
     })
       .catch((e) => {
         try { socket.end("HTTP/1.1 500 Internal Server Error\r\n\r\n"); } catch { /* ignore */ }

@@ -1970,8 +1970,12 @@ export async function handleCoworkWs(req, socket, head, deps) {
     const CHUNK = 12;
     for (let i = WRITE_TOOL === "native-stream" ? reply.length : 0; i < reply.length; i += CHUNK) {
       if (run.aborted || closed) {
-        finishHistory(reply.slice(0, i), true);
-        send(ev("component.end", { id: msgId, group_id: groupId, type: "c_text", full_content: reply.slice(0, i) }, tracelink));
+        const partialReply = reply.slice(0, i);
+        if (partialReply.trim() && typeof deps.recordLastReply === "function") {
+          deps.recordLastReply(partialReply, "cowork");
+        }
+        finishHistory(partialReply, true);
+        send(ev("component.end", { id: msgId, group_id: groupId, type: "c_text", full_content: partialReply }, tracelink));
         send(ev("turn.end", { group_id: groupId, id: msgId }, tracelink));
         send(ev("run.end", { group_id: groupId, id: msgId, agent_error: "" }, tracelink));
         await logWs({ dir: "done", sessionId, groupId, len: i, aborted: true, writeMode: "append" });
@@ -1981,6 +1985,10 @@ export async function handleCoworkWs(req, socket, head, deps) {
       send(ev("component.content", { id: msgId, group_id: groupId, type: "c_text", delta: reply.slice(i, i + CHUNK) }, tracelink));
       if (session.active) session.active.partial = reply.slice(0, i + CHUNK);
       await new Promise((r) => setTimeout(r, STREAM_CHUNK_DELAY_MS));
+    }
+
+    if (reply && typeof deps.recordLastReply === "function") {
+      deps.recordLastReply(reply, "cowork");
     }
 
     // 官方主链路：模型出正文 → 工具写入当前文档。气泡流式只是并行展示。

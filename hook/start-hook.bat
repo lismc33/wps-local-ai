@@ -1,13 +1,15 @@
 @echo off
-rem start-hook.bat - WPS AI hook launcher (stage24 + stage29 watchdog). ASCII-only on purpose:
-rem the console code page may be 65001, so any GBK literal would be mangled.
-rem All paths are derived from %~dp0 / %APPDATA% at run time.
+rem start-hook.bat - WPS AI hook launcher (stage24 + stage29 watchdog + stage34 WPS gating + stage37 portable fallback).
+rem Strictly ASCII-only: all paths are derived dynamically from %~dp0 / %APPDATA%.
 setlocal enabledelayedexpansion
 set "HOOK=%~dp0"
 set "ROOT=%HOOK%.."
-set "PY=%APPDATA%\uv\python\cpython-3.12.14-windows-x86_64-none\python.exe"
-set "PYTHONPATH=D:\AI agent\WPS AI\dsh-wps-local-ai\runtime\python312"
-set "NODE=D:\AI agent\WPS AI\dsh-wps-local-ai\runtime\node.exe"
+set "PY=%ROOT%\runtime\python\python.exe"
+if not exist "%PY%" set "PY=%APPDATA%\uv\python\cpython-3.12.14-windows-x86_64-none\python.exe"
+if not exist "%PY%" set "PY=python"
+set "PYTHONPATH=%ROOT%\runtime\python312"
+set "NODE=%ROOT%\runtime\node.exe"
+if not exist "%NODE%" set "NODE=node"
 set "GATEWAY=http://127.0.0.1:8788"
 set "PIDFILE=%HOOK%hook.pid"
 set "STOPFILE=%HOOK%hook.stop"
@@ -20,15 +22,12 @@ goto usage
 
 :usage
 echo usage: %~nx0 {start^|status^|stop}
-echo   start  - probe gateway /v1/models first, reuse if up, then run stage24 hook + watchdog (both idempotent)
+echo   start  - ensure gateway is UP, then launch WPS-gated watchdog (and runner if wps.exe is running)
 echo   status - gateway + hook/watchdog heartbeat/attached PIDs + P0/P1/pollution + selfcheck consistency (yellow = warning)
-echo   stop   - stop watchdog first, then unload hook (WPS itself is untouched)
+echo   stop   - stop watchdog first, then unload hook serially (WPS itself is untouched)
 exit /b 1
 
 :probe_gateway
-rem stage29: retry 3 times - Windows PowerShell 5.1 cold start + Invoke-WebRequest can exceed the
-rem timeout once; a false DOWN would spawn a redundant node (harmless: server.mjs exits 0 on
-rem EADDRINUSE, but noisy).
 set "GW_UP=0"
 for /l %%i in (1,1,3) do (
   if "!GW_UP!"=="0" (
@@ -45,24 +44,31 @@ if "%GW_UP%"=="1" (
   echo [start] gateway already UP ^(%GATEWAY%^) - reusing, not restarting
 ) else (
   echo [start] gateway DOWN, launching node gateway\server.mjs ...
-  if not exist "%NODE%" set "NODE=node"
   start "dsh-wps-gateway" /min "%NODE%" "%ROOT%\gateway\server.mjs"
   ping -n 4 127.0.0.1 >nul
   call :probe_gateway
   if "%GW_UP%"=="1" (echo [start] gateway started) else (echo [start] gateway FAILED to start, check gateway\config.json)
 )
-if not exist "%PY%" (
-  echo [start] python not found at %PY% - falling back to "python" on PATH
-  set "PY=python"
+
+rem Verify Python + Frida availability; degrade gracefully to Gateway+MCP if absent.
+"%PY%" -c "import frida" >nul 2>nul
+if errorlevel 1 (
+  echo [start] [WARN] Python/Frida unavailable - native WPS AI panel hook skipped; Gateway + MCP mode is ready.
+  exit /b 0
 )
-echo [start] launching stage24 hook (resident, waits for wps.exe / generation webview) ...
-rem runner tees its own stdout/stderr to hook_runner.out/err/exit.log (stage29).
-rem Never start a second runner: a second runner would hook every wps.exe twice.
-powershell -NoProfile -Command "$r=@(Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*wps_ai_hook.py*' }); if($r.Count -eq 0){ Start-Process -FilePath '%PY%' -ArgumentList @('%HOOK%wps_ai_hook.py') -WorkingDirectory '%HOOK%' -WindowStyle Minimized; Write-Output '[start] hook runner launched' } else { Write-Output ('[start] hook runner already running pid=' + ($r.ProcessId -join ',') + ' - not starting a second one') }"
-ping -n 4 127.0.0.1 >nul
-powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*wps_ai_hook.py*' } | ForEach-Object { Set-Content -Path '%PIDFILE%' -Value $_.ProcessId; Write-Output ('[start] hook pid=' + $_.ProcessId) }"
-rem stage29/stage33: watchdog relaunches hook/gateway if they die (stop kills it first);
-rem watchdog itself has a single-instance guard, so a redundant launch is harmless.
+
+rem Stage34/37 WPS gating: if no wps.exe is running, only launch watchdog (mode=idle-no-wps) instead of spawning an idle runner.
+tasklist /FI "IMAGENAME eq wps.exe" /NH 2>nul | find /i "wps.exe" >nul
+if errorlevel 1 (
+  echo [start] no wps.exe running - skipping immediate runner launch; watchdog will stay in idle-no-wps standby until WPS starts.
+) else (
+  echo [start] wps.exe detected - ensuring stage24 hook runner is running ...
+  powershell -NoProfile -Command "$r=@(Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*wps_ai_hook.py*' }); if($r.Count -eq 0){ Start-Process -FilePath '%PY%' -ArgumentList @('%HOOK%wps_ai_hook.py') -WorkingDirectory '%HOOK%' -WindowStyle Minimized; Write-Output '[start] hook runner launched' } else { Write-Output ('[start] hook runner already running pid=' + ($r.ProcessId -join ',') + ' - not starting a second one') }"
+  ping -n 4 127.0.0.1 >nul
+  powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*wps_ai_hook.py*' } | ForEach-Object { Set-Content -Path '%PIDFILE%' -Value $_.ProcessId; Write-Output ('[start] hook pid=' + $_.ProcessId) }"
+)
+
+rem Watchdog relaunches hook/gateway if needed and enforces WPS gating (single-instance guard built in).
 powershell -NoProfile -Command "$hb='%HOOK%hook_watchdog.heartbeat'; $w=$null; if(Test-Path -LiteralPath $hb){ try { $h=Get-Content -LiteralPath $hb -Raw -Encoding UTF8 | ConvertFrom-Json; if($h.pid){ $w=Get-Process -Id ([int]$h.pid) -ErrorAction SilentlyContinue; if($w -and $w.Id -eq $PID){ $w=$null } } } catch {} }; if(-not $w){ Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File \"%HOOK%hook_watchdog.ps1\"' -WindowStyle Minimized; Write-Output '[start] watchdog launched' } else { Write-Output ('[start] watchdog already running pid=' + $w.Id) }"
 echo [start] done. run "%~nx0 status" to inspect.
 exit /b 0

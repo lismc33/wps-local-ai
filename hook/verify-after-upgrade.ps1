@@ -7,7 +7,7 @@
 param(
   [string]$WpsRoot = 'D:\Users\WPS Office\12.1.0.30323',
   [string]$Gateway = 'http://127.0.0.1:8788',
-  [string]$Py = 'D:\AI agent\WPS AI\dsh-wps-local-ai\runtime\static-python\python.exe',
+  [string]$Py = 'D:\AI agent\WPS AI\dsh-wps-local-ai\\runtime\\static-python\\python.exe',
   [string]$ReportPath = (Join-Path $env:TEMP 'dsh-verify-after-upgrade.json')
 )
 $ErrorActionPreference = 'Continue'
@@ -57,6 +57,8 @@ if ($null -eq $pe) {
 $eps = @(
   @{ Id = 'gw.health';            Method = 'GET';  Path = '/api/health'; Body = $null; Expect = 'product' },
   @{ Id = 'gw.models';            Method = 'GET';  Path = '/v1/models'; Body = $null; Expect = 'data' },
+  @{ Id = 'gw.config';            Method = 'GET';  Path = '/api/config'; Body = $null; Expect = 'profiles' },
+  @{ Id = 'gw.settings-overlay';  Method = 'GET';  Path = '/api/ui/settings-overlay.js'; Body = $null; Expect = 'dsh-local-ai-settings-root' },
   @{ Id = 'ep.encryption/info';   Method = 'GET';  Path = '/office/v5/commons/security/encryption/info?app_key=ai'; Body = $null; Expect = 'public_key' },
   @{ Id = 'ep.sessions/list';     Method = 'POST'; Path = '/office/v5/ai/sessions/list'; Body = '{"offset":0,"limit":5}'; Expect = 'data' },
   @{ Id = 'ep.history/list';      Method = 'POST'; Path = '/office/v5/ai/sessions/history/list'; Body = '{"session_ids":[]}'; Expect = 'data' },
@@ -104,6 +106,12 @@ try {
     if ($hs.consistency -and $hs.consistency.consistent) { $rows += Row 'OK' 'live.consistency' 'selfcheck.pids == attachedWps == alive wps' } else { $rows += Row 'RETEST' 'live.consistency' 'selfcheck/attached/alive mismatch (see /api/hook-status.consistency)' }
     foreach ($w in @($hs.warnings)) { if ($w -match 'NOT hit|pollut|leak') { $rows += Row 'FAIL' 'live.selfcheck' $w } elseif ($w) { $rows += Row 'RETEST' 'live.warnings' $w } }
     if (-not @($hs.warnings).Count) { $rows += Row 'OK' 'live.warnings' 'none' }
+    if ([string]$hs.watchdog -like 'running*') { $rows += Row 'OK' 'live.watchdog' ([string]$hs.watchdog) } else { $rows += Row 'RETEST' 'live.watchdog' ([string]$hs.watchdog) }
+  } elseif ($hs.standby) {
+    $rows += Row 'OK' 'live.runner' ("standby (mode={0}, no wps.exe running)" -f $hs.mode)
+    $badWarns = @($hs.warnings | Where-Object { $_ -and ($_ -notmatch 'selfcheck\.pids contains dead pid') })
+    foreach ($w in $badWarns) { if ($w -match 'NOT hit|pollut|leak') { $rows += Row 'FAIL' 'live.selfcheck' $w } else { $rows += Row 'RETEST' 'live.warnings' $w } }
+    if (-not $badWarns.Count) { $rows += Row 'OK' 'live.warnings' 'none (standby)' }
     if ([string]$hs.watchdog -like 'running*') { $rows += Row 'OK' 'live.watchdog' ([string]$hs.watchdog) } else { $rows += Row 'RETEST' 'live.watchdog' ([string]$hs.watchdog) }
   } else {
     $rows += Row 'RETEST' 'live.runner' 'runner not running: start-hook.bat start, then open a doc and re-run verify-after-upgrade for live confirmation'

@@ -106,8 +106,12 @@ function parseParams(text) {
       if (!out.key) out.key = pk;
     }
     if (typeof iv === "string" && iv) {
+      const rawUtf8 = Buffer.from(iv, "utf8");
       const b64 = Buffer.from(iv, "base64");
-      out.iv = b64.length >= 12 ? b64 : Buffer.from(iv, "utf8");
+      if (b64.length === 16) out.iv = b64;
+      else if (rawUtf8.length === 16) out.iv = rawUtf8;
+      else if (b64.length >= 12) out.iv = b64;
+      else out.iv = rawUtf8;
     }
     if (typeof obj.tag === "string" && obj.tag) out.tag = Buffer.from(obj.tag, "base64");
     return out.key && out.iv ? out : null;

@@ -29,7 +29,10 @@ import sys
 import time
 import traceback
 
-sys.path.insert(0, r'D:\AI agent\WPS AI\dsh-wps-local-ai\runtime\python312')
+import os as _dsh_os
+sys.path.insert(0, _dsh_os.path.join(_dsh_os.path.dirname(_dsh_os.path.dirname(_dsh_os.path.abspath(__file__))), 'runtime', 'python312'))
+if not _dsh_os.path.isdir(sys.path[0]):
+    sys.path.insert(0, r'D:\AI agent\WPS AI\dsh-wps-local-ai\runtime\python312')
 import frida  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -46,11 +49,13 @@ DEFAULT_STOP_FILE = os.path.join(HERE, 'hook.stop')
 SELFCHECK_PATH = os.path.join(HERE, 'selfcheck.json')
 MAX_LOG_BYTES = 2 * 1024 * 1024
 MAX_LOG_KEEP = 3
+MAX_STALE_PIDS = 50
 selfchecks = {}  # pid -> hooks dict（stage32 启动自检汇总）
 attached_pids = set()  # stage33：当前已 attach 的 pid 集合（write_selfcheck 据此收敛）
 shim_enabled = True  # main() 中按 --no-shim / DSH_SHIM_DISABLE 更新
 pollution = {'account': False, 'drivekdocscn': False}
-stale_pids = []  # stage33：被剔除出 selfcheck 的历史 pid（排查用，不参与判定）
+stale_pids = []  # stage33/34：被剔除出 selfcheck 的历史 pid（FIFO 上限 MAX_STALE_PIDS，不参与判定）
+_exit_logged = False
 
 
 def pid_alive(pid):
@@ -95,6 +100,8 @@ def write_selfcheck():
                 if pid not in stale_pids:
                     stale_pids.append(pid)
         stale_pids[:] = [p for p in stale_pids if not (p in attached_pids and pid_alive(p))]
+        if len(stale_pids) > MAX_STALE_PIDS:
+            del stale_pids[:-MAX_STALE_PIDS]
         keys = []
         for pid in sorted(selfchecks):
             for k in selfchecks[pid]:
@@ -116,7 +123,7 @@ def write_selfcheck():
         payload = {
             'at': time.strftime('%Y-%m-%dT%H:%M:%S'),
             'pids': sorted(selfchecks),
-            'stalePids': sorted(stale_pids),
+            'stalePids': list(stale_pids),
             'hooks': merged,
             'perPid': {str(pid): selfchecks[pid] for pid in sorted(selfchecks)},
             'accountPolluted': pollution['account'],
@@ -193,6 +200,8 @@ class _Tee(object):
 
 def write_exit(reason, exc=None):
     """退出原因落盘：stage28 的「无 stderr」排障点由这里闭合。"""
+    global _exit_logged
+    _exit_logged = True
     line = '%s exit reason=%s' % (time.strftime('%Y-%m-%d %H:%M:%S'), reason)
     if exc is not None:
         line += ' type=%s msg=%s' % (type(exc).__name__, str(exc)[:300])
@@ -217,6 +226,18 @@ def register_pid():
             f.write('%d\n' % os.getpid())
     except Exception as e:
         print('[wps_ai_hook] hook.pid write failed: %s' % e, flush=True)
+
+
+def cleanup_pid():
+    """stage34：优雅退出时清理 hook.pid（仅删除本进程登记的 PID，避免残留死 PID）。"""
+    try:
+        if os.path.exists(PID_FILE):
+            with open(PID_FILE, 'r', encoding='ascii', errors='ignore') as f:
+                raw = f.read().strip()
+            if not raw or raw == str(os.getpid()):
+                os.remove(PID_FILE)
+    except Exception:
+        pass
 
 
 def heartbeat_dead():
@@ -278,6 +299,8 @@ def main():
     ap.add_argument('--p2-selftest', action='store_true', help='隔离构造一条非白名单 URL，验证 blocked 计数')
     ap.add_argument('--no-shim', action='store_true',
                     help='stage32 归因实验：不安装 stage31 主世界 fetch shim（也可用 DSH_SHIM_DISABLE=1）')
+    ap.add_argument('--idle-exit-seconds', type=int, default=60,
+                    help='stage34：连续无存活 wps.exe 达到该秒数后优雅退出交由 watchdog 待机（默认 60；0 表示禁用）')
     args = ap.parse_args()
 
     with open(JS, 'r', encoding='utf-8') as f:
@@ -347,27 +370,49 @@ def main():
                     pass
         return on_message
 
-    print('[wps_ai_hook] stage24 启动：P0=getDomainUrl(sret=a[1], 精确白名单) P1=%s shim=%s pid=%d'
-          % ('off' if args.no_p1 else 'on', 'on' if shim_enabled else 'OFF', os.getpid()), flush=True)
-    print('[wps_ai_hook] 等待 wps.exe（含生成 webview 临时进程）… 无目标时持续等待，不会退出', flush=True)
+    print('[wps_ai_hook] stage24 启动：P0=getDomainUrl(sret=a[1], 精确白名单) P1=%s shim=%s idle_exit=%s pid=%d'
+          % ('off' if args.no_p1 else 'on', 'on' if shim_enabled else 'OFF',
+             ('%ds' % args.idle_exit_seconds) if args.idle_exit_seconds > 0 else 'off', os.getpid()), flush=True)
+    if args.idle_exit_seconds > 0:
+        print('[wps_ai_hook] 等待 wps.exe（含生成 webview 临时进程）… 连续 %ds 无 WPS 将优雅退出交由 watchdog 待机'
+              % args.idle_exit_seconds, flush=True)
+    else:
+        print('[wps_ai_hook] 等待 wps.exe（含生成 webview 临时进程）… 无目标时持续等待，不会退出', flush=True)
     register_pid()
     print('[wps_ai_hook] watchdog check: %s' % ensure_watchdog(), flush=True)
     last_wd_check = time.time()
     wd_dead_ticks = 0
+    no_wps_since = None
+    exited_by = None
 
     try:
         while deadline is None or time.time() < deadline:
             if os.path.exists(args.stop_file):
                 print('[wps_ai_hook] 收到 stop 文件，开始逐个 script.unload/session.detach: %s'
                       % args.stop_file, flush=True)
+                exited_by = 'stop'
                 write_exit('graceful stop file: %s' % args.stop_file)
                 break
-            pids = wps_pids()
-            if pids is None:
+            raw_pids = wps_pids()
+            if raw_pids is None:
                 time.sleep(2.0)
                 continue
-            if args.only_pid:
-                pids = {p for p in pids if p == args.only_pid}
+            if not raw_pids:
+                now = time.time()
+                if no_wps_since is None:
+                    no_wps_since = now
+                elif args.idle_exit_seconds > 0 and (now - no_wps_since) >= args.idle_exit_seconds:
+                    idle_elapsed = now - no_wps_since
+                    print('[wps_ai_hook] 连续 %.1fs 无存活 wps.exe（>= idle-exit-seconds=%d），优雅退出交由 watchdog 待机'
+                          % (idle_elapsed, args.idle_exit_seconds), flush=True)
+                    exited_by = 'idle-no-wps'
+                    write_exit('idle-no-wps (no live wps.exe for %.1fs >= %ds)'
+                               % (idle_elapsed, args.idle_exit_seconds))
+                    break
+            else:
+                no_wps_since = None
+
+            pids = {p for p in raw_pids if p == args.only_pid} if args.only_pid else raw_pids
 
             if not pids:
                 now = time.time()
@@ -432,7 +477,8 @@ def main():
                     wd_dead_ticks = 0
                     print('[wps_ai_hook] watchdog was dead -> relaunched (periodic check)', flush=True)
             time.sleep(1.0)
-        write_exit('normal: --seconds %d elapsed' % args.seconds)
+        if exited_by is None:
+            write_exit('normal: --seconds %d elapsed' % args.seconds)
     except KeyboardInterrupt:
         print('[wps_ai_hook] 收到 Ctrl+C，正在卸载 Hook…', flush=True)
         write_exit('KeyboardInterrupt (Ctrl+C / console closed)')
@@ -452,6 +498,7 @@ def main():
             attached.pop(pid, None)
             attached_pids.discard(pid)
             print('[unloaded] pid=%d' % pid, flush=True)
+        cleanup_pid()
     write_selfcheck()
     print('[wps_ai_hook] done（已挂接 %d 个进程已全部卸载）' % len(attached), flush=True)
 
@@ -461,7 +508,8 @@ if __name__ == '__main__':
     _rotate(ERR_LOG)
     sys.stdout = _Tee(sys.__stdout__, OUT_LOG)
     sys.stderr = _Tee(sys.__stderr__, ERR_LOG)
-    atexit.register(lambda: write_exit('process exit (atexit) code=%s' % getattr(sys, 'exit_code', lambda: 'n/a')()))
+    atexit.register(lambda: (None if _exit_logged else write_exit(
+        'process exit (atexit) code=%s' % getattr(sys, 'exit_code', lambda: 'n/a')())))
     try:
         main()
     except SystemExit as e:
