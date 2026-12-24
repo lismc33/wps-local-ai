@@ -109,11 +109,13 @@ curl -X POST http://127.0.0.1:8788/api/config \
 
 ### 2.7 `GET /api/ui/settings-overlay.js`
 
-返回 `gateway/settings-overlay.js`（`text/javascript`，`cache-control: no-store`），由 `stage31_network.js` 注入到原生 WPS AI 面板（白名单含 `lingxi.wps.cn`、`aippt.wps.cn` 及 Word/Excel/PPT/PDF 原生面板页）。挂载后在面板顶部显示 `⚙ API 设置：<模型名>` 提示条、右下角显示蓝色 `⚙ API 设置` 按钮，点击打开设置浮层。
+返回 `gateway/settings-overlay.js`（`text/javascript`，`cache-control: no-store`），由 `stage31_network.js` 注入到普通白名单 WPS AI 面板（Word / Excel / PPT / PDF 本地 `file://` 与 `*.local.wps.cn` addons 页，走页面 `fetch`）。挂载后在面板顶部显示 `⚙ API 设置：<模型名>` 提示条、右下角显示蓝色 `⚙ API 设置` 按钮，点击打开设置浮层。
 
-### 2.7b `GET /api/ui/config`
+### 2.7b `GET /api/ui/config`（支持 `?embed=1`）
 
-返回 `gateway/config-ui.html`（`text/html; charset=utf-8`，`cache-control: no-store`）——独立的本地模型 API 设置页（仅回环可访问），复用 `GET /api/config`、`POST /api/config`、`POST /api/config/test`、`GET /api/hook-status`；可用浏览器直接打开，或运行 `scripts\open-model-settings.cmd`。
+返回 `gateway/config-ui.html`（`text/html; charset=utf-8`，`cache-control: no-store`）——独立的本地模型 API 设置页（仅回环可访问），复用 `GET /api/config`、`POST /api/config`、`POST /api/config/test`、`GET /api/hook-status`、`GET /api/last-reply`；可用浏览器直接打开，或运行 `scripts\open-model-settings.cmd`。
+
+- **嵌入模式（`?embed=1`）**：供 CSP 严格的原生 AI 面板（`https://lingxi.wps.cn/*`、`https://aippt.wps.cn/*`）使用。这些页面的 CSP/混合内容在客户端侧拦截了 `fetch` 与 `ws://127.0.0.1:8788`，但 `frame-src *` 允许嵌入 `http://127.0.0.1:8788/api/ui/config?embed=1`；`stage31_network.js` 的 `cspSettingsLoader` 在 V8 上下文直接挂载 Shadow DOM 顶栏/右下角按钮与浮动 iframe 弹窗，iframe 内同源直连本地网关，并通过 `postMessage`（`dsh-config-state` / `dsh-config-refresh` / `dsh-config-close` / `dsh-copy-last-reply` / `dsh-copy-result`）同步模型状态、一键复制与关闭动作。
 
 ### 2.8 `GET /api/status`
 

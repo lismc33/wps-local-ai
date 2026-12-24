@@ -3,6 +3,19 @@
 > 版本号与 GitHub Releases / `release/v*/MANIFEST.md` 一一对应；每版冻结快照见主工作区 `release/` 目录。
 > 详细阶段验收：`hook/stageNN_acceptance.md`；设计演进：`docs/WPS_AI模型接管_方案A_完整文档.md` §7.9–§7.13。
 
+## [未发布] — stage55-B（2026-12-24）
+
+### 新增 / 修复
+- **新版原生 WPS AI 面板（`https://lingxi.wps.cn/`「WPS AI 帮你创作」）实机挂载闭环**：
+  - 根因定位：带日志复测证实 WPS CEF 在 `https://lingxi.wps.cn/` 下不仅拦截页面 `fetch('http://127.0.0.1:8788/...')`，也直接在客户端侧拦截 `ws://127.0.0.1:8788/api/ui/ws`（`settingsUi=ws-error`，网关零 `[ui-ws]` 入站日志）；同时实测 `frame-src *` 允许嵌入 `http://127.0.0.1:8788/api/ui/config`（`iframe: loaded`）。
+  - 方案落地：清理未启用的 `gateway/ui-ws.mjs` 桥与 `settings-overlay.js` WS 传输代码，普通白名单页面保持原样 `fetch`；`gateway/config-ui.html` 新增 `?embed=1` 紧凑嵌入模式、「复制本次结果」卡片及 `postMessage` 状态同步协议；`hook/stage31_network.js` 的 `cspSettingsLoader` 在 `lingxi.wps.cn` / `aippt.wps.cn` 直接挂载 Shadow DOM 顶部蓝色提示条 + 右下角 `📋 复制` / `⚙ API 设置` 按钮 + 浮动同源 `iframe` 弹窗。
+  - 白名单补齐：`hook/stage31_network.js` 同步补齐 `kwpsblankgenerate/res/dist/webview.html`（Word）与 `settingsLoader` 的 `karticlewebcloudsummary`（PDF），四端（Word/Excel/PPT/PDF）白名单 20/20 单测通过。
+- **实机验证与回归**：
+  - WPS Excel 右侧 `https://lingxi.wps.cn/` 面板 V8 probe `settingsUi="mounted"`；顶栏显示 `⚙ API 设置：hy4flash-free[WorkBuddy,WorkBuddyIntl]`，点击右下角 `⚙ API 设置` 弹出设置框，点击「测试连接」返回 `连接成功，获取到 249 个模型 · 46ms`（截图见 `hook/stage55_shots/13_lingxi_panel_open.png`、`14_lingxi_modal_open.png`、`15_lingxi_modal_test.png`）。
+  - 回归全绿：`npm run check` EXIT=0；`stage35_config_selftest` 9/9；`stage43_shim_selftest` 7/7；`stage36_mcp_selftest` 6/6；`verify-after-upgrade.ps1` `OK=32 RETEST=0 FAIL=0`；`start-hook.bat status` 0 告警。
+
+---
+
 ## [未发布] — stage55（2026-12-24）
 
 ### 新增 / 改进

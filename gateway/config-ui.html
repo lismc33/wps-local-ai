@@ -44,14 +44,35 @@
   .warns.ok { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
   .warns.warn { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
   code { background: #f1f5f9; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+  .close-btn { display: none; width: 28px; height: 28px; padding: 0; border: none; border-radius: 6px; background: transparent; color: #64748b; font-size: 18px; line-height: 28px; cursor: pointer; }
+  .close-btn:hover { background: #e2e8f0; color: #0f172a; }
+  body.embed { background: #ffffff; }
+  body.embed .wrap { max-width: 100%; padding: 10px 12px 16px; }
+  body.embed header { position: sticky; top: 0; background: #ffffff; z-index: 5; padding: 4px 0 8px; margin-bottom: 10px; border-bottom: 1px solid #f1f5f9; }
+  body.embed h1 { font-size: 14px; }
+  body.embed .card { padding: 11px 12px; margin-bottom: 10px; box-shadow: none; background: #f8fafc; }
+  body.embed .card h2 { font-size: 12px; margin-bottom: 8px; }
+  body.embed input, body.embed select, body.embed button { height: 32px; font-size: 12px; }
+  body.embed .actions button { height: 34px; }
+  body.embed .close-btn { display: inline-block; }
+  body.embed .footer-hint { display: none; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <h1>⚙ wps-local-ai · 本地模型 API 设置</h1>
-    <span class="pill" id="gw-pill">检测中…</span>
+    <h1>⚙ 本地模型 API 设置</h1>
+    <div class="row" style="gap:6px;">
+      <span class="pill" id="gw-pill">检测中…</span>
+      <button type="button" class="close-btn" id="embed-close" title="关闭">×</button>
+    </div>
   </header>
+
+  <div class="card">
+    <h2><span>本次生成结果</span><span class="pill" id="reply-meta">一键复制</span></h2>
+    <button id="copy-reply-btn" type="button" class="primary" style="width:100%;">复制本次结果</button>
+    <div class="msg" id="reply-msg"></div>
+  </div>
 
   <div class="card">
     <h2><span>本地 OpenAI 兼容模型</span><span class="pill" id="key-pill">未配置 Key</span></h2>
@@ -92,17 +113,28 @@
     <div class="msg" id="mcp-msg"></div>
   </div>
 
-  <p class="hint">此页由本机网关提供（仅 <code>127.0.0.1:8788</code> 可访问）。WPS 原生 AI 面板内（Word / Excel / PPT / PDF）也会出现「⚙ API 设置」按钮与顶部提示条；也可以直接运行 <code>scripts\open-model-settings.cmd</code> 打开本页。</p>
+  <p class="hint footer-hint">此页由本机网关提供（仅 <code>127.0.0.1:8788</code> 可访问）。WPS 原生 AI 面板内（Word / Excel / PPT / PDF）也会出现「⚙ API 设置」按钮与顶部提示条；也可以直接运行 <code>scripts\open-model-settings.cmd</code> 打开本页。</p>
 </div>
 <script>
 (function () {
   "use strict";
   var GATEWAY = "";
+  var IS_EMBED = /[?&]embed=1(?:&|$)/.test(String(location.search || ""));
+  if (IS_EMBED) document.body.classList.add("embed");
   var $ = function (id) { return document.getElementById(id); };
   var currentProfile = "api";
   var mcpJsonText = "";
   var baseUrl = $("base-url"), apiKey = $("api-key"), modelName = $("model-name"), modelSelect = $("model-select"), temp = $("temp");
   var gwPill = $("gw-pill"), keyPill = $("key-pill"), formMsg = $("form-msg"), mcpMsg = $("mcp-msg");
+  var replyMeta = $("reply-meta"), replyMsg = $("reply-msg");
+
+  function notifyParent(payload) {
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage(payload, "*");
+      }
+    } catch (e) {}
+  }
 
   function showMsg(el, kind, text) { el.className = "msg show " + kind; el.textContent = String(text || ""); }
   function hideMsg(el) { el.className = "msg"; el.textContent = ""; }
@@ -136,6 +168,13 @@
       mcpJsonText = JSON.stringify(data.mcpConfig, null, 2);
       $("mcp-json").textContent = mcpJsonText;
     }
+    notifyParent({
+      type: "dsh-config-state",
+      online: true,
+      ready: Boolean(p && p.baseUrl) && Boolean(p && p.name),
+      modelName: String((p && p.name) || ""),
+      hasApiKey: Boolean(p && p.hasApiKey)
+    });
   }
 
   function loadConfig() {
@@ -148,7 +187,30 @@
     }).catch(function (err) {
       gwPill.className = "pill err";
       gwPill.textContent = "网关离线";
+      notifyParent({ type: "dsh-config-state", online: false, ready: false, modelName: "", hasApiKey: false });
       showMsg(formMsg, "err", "无法连接本地网关 (127.0.0.1:8788)：" + (err && err.message ? err.message : String(err)));
+    });
+  }
+
+  function copyLastReply(fromParent) {
+    hideMsg(replyMsg);
+    return apiFetch("/api/last-reply", { method: "GET" }).then(function (res) {
+      if (!res.ok || !res.json) throw new Error("HTTP " + res.status);
+      var text = String(res.json.text || "");
+      if (!text) {
+        replyMeta.textContent = "暂无记录";
+        showMsg(replyMsg, "info", "当前尚未记录本地模型生成结果。");
+        if (fromParent) notifyParent({ type: "dsh-copy-result", ok: false, empty: true });
+        return;
+      }
+      writeClipboard(text, function (ok) {
+        replyMeta.textContent = text.length + " 字";
+        showMsg(replyMsg, ok ? "ok" : "err", ok ? ("已复制最近一次生成结果（" + text.length + " 字）。") : "复制失败，请检查剪贴板权限。");
+        if (fromParent) notifyParent({ type: "dsh-copy-result", ok: ok, len: text.length });
+      });
+    }).catch(function (err) {
+      showMsg(replyMsg, "err", "读取最近结果失败：" + (err && err.message ? err.message : String(err)));
+      if (fromParent) notifyParent({ type: "dsh-copy-result", ok: false });
     });
   }
 
@@ -261,6 +323,16 @@
   $("test-btn").addEventListener("click", function () { runProbe(false); });
   $("save-btn").addEventListener("click", saveConfig);
   $("refresh-status").addEventListener("click", loadHookStatus);
+  $("copy-reply-btn").addEventListener("click", function () { copyLastReply(false); });
+  if ($("embed-close")) {
+    $("embed-close").addEventListener("click", function () { notifyParent({ type: "dsh-config-close" }); });
+  }
+  window.addEventListener("message", function (ev) {
+    var d = ev && ev.data;
+    if (!d || typeof d !== "object") return;
+    if (d.type === "dsh-config-refresh") { loadConfig(); loadHookStatus(); }
+    if (d.type === "dsh-copy-last-reply") { copyLastReply(true); }
+  });
   $("copy-mcp").addEventListener("click", function () {
     if (!mcpJsonText) return;
     writeClipboard(mcpJsonText, function (ok) {

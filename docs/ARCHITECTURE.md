@@ -57,7 +57,7 @@ flowchart LR
 | **watchdog** `hook/hook_watchdog.ps1` | `start-hook.bat start` | 每 ~15s 轮询：写心跳 `hook/hook_watchdog.heartbeat`；无 WPS 进程时进入 `idle-no-wps` 待机（不拉起 runner），WPS 出现后切回 `active` 并拉起 runner；与 runner 互为守护 | 单实例；`hook.stop` 优雅退出 |
 | **OfficeHelper** `office-helper.exe` | 网关首次调用 `helper.call(...)` 时按需编译（`csc.exe`）并 spawn | .NET Framework 4 控制台程序，经 stdio JSON 行与网关通信，通过 COM 操作当前打开的 WPS/Word/Excel/PPT 文档 | 随网关存活；退出后下一次调用自动重启 |
 | **MCP Server** `mcp/wps-ai-mcp.mjs` | 由外部 Agent（DSH / WorkBuddy 等）按 `mcpServers` 配置以 stdio 启动 | 零依赖 JSON-RPC 2.0，15 个工具；只访问 `http://127.0.0.1:8788` | 随 Agent 会话；网关离线时返回可读中文提示而不崩溃 |
-| **设置浮层** `gateway/settings-overlay.js` + `gateway/config-ui.html` | 由 `stage31_network.js` 按页面白名单注入到原生 WPS AI 面板（含 `lingxi.wps.cn`、`aippt.wps.cn`、Word/Excel/PPT/PDF 原生面板页）；独立页经 `GET /api/ui/config` 提供 | 面板顶部 `⚙ API 设置：<模型名>` 提示条 + 右下角 `⚙ API 设置` 按钮：修改 Base URL / API Key / 模型 / Temperature，连通性测试，拉取模型，一键复制 MCP 配置，查看 Hook 状态；独立设置页（`scripts/open-model-settings.cmd` 可一键打开）提供同样能力 | 随面板页面 / 浏览器页面 |
+| **设置浮层** `gateway/settings-overlay.js` + `gateway/config-ui.html` | 由 `stage31_network.js` 按页面白名单双模式注入：普通 addons 页（Word/Excel/PPT/PDF）加载 `settings-overlay.js` 走 `fetch`；CSP 严格的 `lingxi.wps.cn` / `aippt.wps.cn` 页由 `cspSettingsLoader` 挂载 Shadow DOM 壳 + 同源回环 `iframe`（`GET /api/ui/config?embed=1`）并经 `postMessage` 同步状态；独立页经 `GET /api/ui/config` 提供 | 面板顶部 `⚙ API 设置：<模型名>` 提示条 + 右下角 `⚙ API 设置` 按钮（含 `📋 复制`）：修改 Base URL / API Key / 模型 / Temperature，连通性测试，拉取模型，一键复制 MCP 配置，查看 Hook 状态；独立设置页（`scripts/open-model-settings.cmd` 可一键打开）提供同样能力 | 随面板页面 / 浏览器页面 |
 
 启动顺序（`install.bat` / `start-hook.bat start`）：
 

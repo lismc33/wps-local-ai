@@ -27,13 +27,13 @@ curl http://127.0.0.1:8788/api/health
 ```
 
 - 状态里 gateway UP、watchdog 心跳正常、无黄色告警；
-- 打开 WPS AI 面板右上角出现 `⚙ 本地模型` 浮层；
+- 打开 WPS AI 面板顶部出现蓝色 `⚙ API 设置：<模型名>` 提示条、右下角出现蓝色 `⚙ API 设置` 按钮；
 - 触发一次生成后查看 `hook\gateway_model_calls.jsonl`，应出现 `{path, model, ms, ok:true, replyLen}` 新行；
 - `hook\wps_requests.jsonl` 能看到对应请求（头部脱敏）。
 
 **Q4b. 顶部「DSH AI」标签去哪了？API 设置到底在哪？**
 「DSH AI」是旧版加载项（`publish.xml` + `addins\` 的 Ribbon 侧边栏），自 stage55 起已移除并归档，旧侧边栏从未提供 API 设置。现在设置 API 的入口有 3 个（任一即可）：
-1. **WPS 原生 AI 面板**（Word / Excel / PPT / PDF 均有）：面板顶部蓝色提示条 `⚙ API 设置：<模型名>`（未配置时为橙色提醒），或面板右下角蓝色 `⚙ API 设置` 按钮；点击即打开设置浮层。
+1. **WPS 原生 AI 面板**（含新版右侧「WPS AI 帮你创作」`lingxi.wps.cn` 以及 Word / Excel / PPT / PDF 原生 AI 面板）：面板顶部蓝色提示条 `⚙ API 设置：<模型名>`（未配置时为橙色提醒），或面板右下角蓝色 `⚙ API 设置` 按钮；点击即打开设置浮层（`lingxi.wps.cn` / `aippt.wps.cn` 通过回环 `iframe` `/api/ui/config?embed=1` 绕过严格 CSP）。
 2. **独立设置页**：浏览器打开 `http://127.0.0.1:8788/api/ui/config`，或运行 `scripts\open-model-settings.cmd`（网关未启动时会提示先 `hook\start-hook.bat start`）。
 3. **命令行 / MCP**：`POST /api/config`、编辑 `gateway/config.json` 后重启网关，或 MCP 工具 `wps_ai_settings(action="update", ...)`。
 
@@ -84,7 +84,7 @@ v1.2.1 起已修复：网关返回纯 JS `function Macro(){...}`（无围栏、�
 日志聚合器不解密 AESGCM 加密的 parts body，只按时间窗统计条数与字节数；不影响业务与 `parts_count/bytes_total` 统计。属已知小项（README 已知限制 10）。
 
 **Q19. 消息「复制」按钮在哪？**
-cowork 模式宿主没有原生复制入口（#8）。已通过右上角 `⚙ 本地模型` 浮层的「复制本次结果」按钮与胶囊条旁「复制」按钮（`GET /api/last-reply`）缓解。
+cowork 模式宿主没有原生复制入口（#8）。已通过面板右下角 `📋 复制` 按钮及 `⚙ API 设置` 浮层内的「复制本次结果」按钮（`GET /api/last-reply`）缓解。
 
 ## 安全与隐私
 

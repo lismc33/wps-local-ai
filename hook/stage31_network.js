@@ -600,7 +600,7 @@
     ].join("\n");
     function isSettingsWhitelistHref(href) {
         var s = String(href || '');
-        if (/^file:\/\/\/.*\/addons\/kwpsblankgenerate\/res\/dist\/entry\.html$/i.test(s)) return true;
+        if (/^file:\/\/\/.*\/addons\/kwpsblankgenerate\/res\/dist\/(?:entry|webview)\.html$/i.test(s)) return true;
         if (s === 'https://personal.local.wps.cn/addons/kwebaihistorysession/entry.html') return true;
         if (/^file:\/\/\/.*\/addons\/pool\/[^\/]+\/kwpsaigc_[^\/]+\/mui\/[^\/]+\/distv2\/index\.html$/i.test(s)) return true;
         if (/^file:\/\/\/.*\/addons\/kwpsaigc\/[^?#]+\.html$/i.test(s)) return true;
@@ -617,7 +617,7 @@
         "(function(){",
         "try{",
         "  var p=String(location.pathname||'');var pr=String(location.protocol||'');var o=String(location.origin||'');",
-        "  var ok=(pr==='file:'&&(/\\/addons\\/kwpsblankgenerate\\/res\\/dist\\/entry\\.html$/i.test(p)||/\\/addons\\/pool\\/[^\\/]+\\/kwpsaigc_[^\\/]+\\/mui\\/[^\\/]+\\/distv2\\/index\\.html$/i.test(p)||/\\/addons\\/kwpsaigc\\/[^?#]+\\.html$/i.test(p)||/\\/addons\\/(?:kwebwpscopilot|kwpscopilot)\\/[^?#]+\\.html$/i.test(p)||/\\/addons\\/(?:ketaitoolbox\\/(?:entry|index|popup|customDialog)\\.html|ketaidataanalysis\\/webview\\/(?:entry|widget|dialog)\\.html|ketaiconditionalformat\\/webview\\/entry\\.html)$/i.test(p)||/\\/addons\\/(?:kwppcopilot\\/(?:index|generateppt\\/entry\\/(?:index|popup))\\.html|kwebwppaioutline\\/(?:index|entry\\/index)\\.html|kwppaiquoteppt\\/entry\\/(?:index|popup)\\.html|kaiwpp\\/res\\/(?:fulltextbeautify|newslide|smartdiagram|wpp-text-to-card)\\/index\\.html)$/i.test(p)||/\\/addons\\/(?:kwebaipdfinsight\\/(?:entry|index)\\.html|(?:kpdfaigcbox|kpubaigcbox)\\/res\\/dist\\/(?:entry|index)\\.html|pool\\/[^\\/]+\\/(?:kpdfaigcbox|kpubaigcbox)_[^\\/]+\\/res\\/dist\\/(?:entry|index)\\.html)$/i.test(p)))||(/^https:\\/\\/[a-z0-9-]+\\.local\\.wps\\.cn$/i.test(o)&&/^\\/addons\\/(?:ketaitoolbox\\/(?:entry|index|popup|customDialog)\\.html|ketaidataanalysis\\/webview\\/(?:entry|widget|dialog)\\.html|ketaiconditionalformat\\/webview\\/entry\\.html)$/i.test(p))||(o==='https://personal.local.wps.cn'&&(p==='/addons/kwebaihistorysession/entry.html'||/^\\/addons\\/(?:kwebwpscopilot|kwpscopilot)\\/[^?#]+\\.html$/i.test(p)||/^\\/addons\\/(?:kwppcopilot\\/(?:index|generateppt\\/entry\\/(?:index|popup))\\.html|kwebwppaioutline\\/(?:index|entry\\/index)\\.html|kwppaiquoteppt\\/entry\\/(?:index|popup)\\.html|kaiwpp\\/res\\/(?:fulltextbeautify|newslide|smartdiagram|wpp-text-to-card)\\/index\\.html)$/i.test(p)||/^\\/addons\\/(?:kwebaipdfinsight\\/(?:entry|index)\\.html|(?:kpdfaigcbox|kpubaigcbox)\\/res\\/dist\\/(?:entry|index)\\.html|pool\\/[^\\/]+\\/(?:kpdfaigcbox|kpubaigcbox)_[^\\/]+\\/res\\/dist\\/(?:entry|index)\\.html)$/i.test(p)))||(/^https:\\/\\/lingxi\\.wps\\.cn(?:\\/|$)/i.test(o))||(/^https:\\/\\/aippt\\.wps\\.cn(?:\\/|$)/i.test(o));",
+        "  var ok=(pr==='file:'&&(/\\/addons\\/kwpsblankgenerate\\/res\\/dist\\/(?:entry|webview)\\.html$/i.test(p)||/\\/addons\\/pool\\/[^\\/]+\\/kwpsaigc_[^\\/]+\\/mui\\/[^\\/]+\\/distv2\\/index\\.html$/i.test(p)||/\\/addons\\/kwpsaigc\\/[^?#]+\\.html$/i.test(p)||/\\/addons\\/(?:kwebwpscopilot|kwpscopilot)\\/[^?#]+\\.html$/i.test(p)||/\\/addons\\/(?:ketaitoolbox\\/(?:entry|index|popup|customDialog)\\.html|ketaidataanalysis\\/webview\\/(?:entry|widget|dialog)\\.html|ketaiconditionalformat\\/webview\\/entry\\.html)$/i.test(p)||/\\/addons\\/(?:kwppcopilot\\/(?:index|generateppt\\/entry\\/(?:index|popup))\\.html|kwebwppaioutline\\/(?:index|entry\\/index)\\.html|kwppaiquoteppt\\/entry\\/(?:index|popup)\\.html|kaiwpp\\/res\\/(?:fulltextbeautify|newslide|smartdiagram|wpp-text-to-card)\\/index\\.html)$/i.test(p)||/\\/addons\\/(?:kwebaipdfinsight\\/(?:entry|index)\\.html|(?:kpdfaigcbox|kpubaigcbox)\\/res\\/dist\\/(?:entry|index)\\.html|pool\\/[^\\/]+\\/(?:kpdfaigcbox|kpubaigcbox)_[^\\/]+\\/res\\/dist\\/(?:entry|index)\\.html|(?:pool\\/[^\\/]+\\/)?karticlewebcloudsummary(?:_[^\\/]+)?\\/mui\\/dist\\/(?:entry|index)\\.html)$/i.test(p)))||(/^https:\\/\\/[a-z0-9-]+\\.local\\.wps\\.cn$/i.test(o)&&/^\\/addons\\/(?:ketaitoolbox\\/(?:entry|index|popup|customDialog)\\.html|ketaidataanalysis\\/webview\\/(?:entry|widget|dialog)\\.html|ketaiconditionalformat\\/webview\\/entry\\.html)$/i.test(p))||(o==='https://personal.local.wps.cn'&&(p==='/addons/kwebaihistorysession/entry.html'||/^\\/addons\\/(?:kwebwpscopilot|kwpscopilot)\\/[^?#]+\\.html$/i.test(p)||/^\\/addons\\/(?:kwppcopilot\\/(?:index|generateppt\\/entry\\/(?:index|popup))\\.html|kwebwppaioutline\\/(?:index|entry\\/index)\\.html|kwppaiquoteppt\\/entry\\/(?:index|popup)\\.html|kaiwpp\\/res\\/(?:fulltextbeautify|newslide|smartdiagram|wpp-text-to-card)\\/index\\.html)$/i.test(p)||/^\\/addons\\/(?:kwebaipdfinsight\\/(?:entry|index)\\.html|(?:kpdfaigcbox|kpubaigcbox)\\/res\\/dist\\/(?:entry|index)\\.html|pool\\/[^\\/]+\\/(?:kpdfaigcbox|kpubaigcbox)_[^\\/]+\\/res\\/dist\\/(?:entry|index)\\.html|(?:pool\\/[^\\/]+\\/)?karticlewebcloudsummary(?:_[^\\/]+)?\\/mui\\/dist\\/(?:entry|index)\\.html)$/i.test(p)))||(/^https:\\/\\/lingxi\\.wps\\.cn(?:\\/|$)/i.test(o))||(/^https:\\/\\/aippt\\.wps\\.cn(?:\\/|$)/i.test(o));",
         "  if(!ok)return;",
         "  if(document.getElementById('dsh-local-ai-settings-root')||window.__DSH_SETTINGS_LOADER_RUN__)return;",
         "  window.__DSH_SETTINGS_LOADER_RUN__=1;",
@@ -629,6 +629,109 @@
         "  s.onerror=function(){try{document.documentElement.setAttribute('data-dsh-settings-ui','gateway-unreachable');window.__DSH_SETTINGS_LOADER_RUN__=0;}catch(x){}};",
         "  (document.head||document.documentElement).appendChild(s);",
         "}catch(e){try{document.documentElement.setAttribute('data-dsh-settings-ui','loader-err:'+String(e&&e.message||e).slice(0,80));}catch(x){}}",
+        "})()"
+    ].join("\n");
+    /* stage55-B: CSP 严格的页面（lingxi.wps.cn / aippt.wps.cn）script-src 禁止外部 127.0.0.1 脚本，
+     * connect-src/混合内容拦截页面 fetch 与 ws://127.0.0.1:8788，但 frame-src * 允许嵌入
+     * http://127.0.0.1:8788/api/ui/config?embed=1（iframe 内同源直连本地网关，零 CSP/CORS/混合内容问题）。
+     * 本段 loader 在 V8 上下文内直接挂载顶部蓝色提示条 + 右下角「⚙ API 设置」按钮 + 浮动 iframe 弹窗，
+     * 通过 postMessage 与 iframe 同步模型名/配置状态/一键复制/关闭动作。 */
+    var cspSettingsLoader = [
+        "(function(){",
+        "try{",
+        "  var o=String(location.origin||'');",
+        "  if(!/^https:\\/\\/(?:lingxi\\.wps\\.cn|aippt\\.wps\\.cn)$/i.test(o))return;",
+        "  var ROOT_ID='dsh-local-ai-settings-root';",
+        "  if(document.getElementById(ROOT_ID)){document.documentElement.setAttribute('data-dsh-settings-ui','mounted');return;}",
+        "  var parent=document.body||document.documentElement;if(!parent)return;",
+        "  var GATEWAY='http://127.0.0.1:8788';",
+        "  var host=document.createElement('div');",
+        "  host.id=ROOT_ID;",
+        "  host.style.cssText='position:fixed;top:0;left:0;width:0;height:0;z-index:2147483640;pointer-events:none;font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",\"Microsoft YaHei\",sans-serif;';",
+        "  parent.appendChild(host);",
+        "  var shadow=host.attachShadow?host.attachShadow({mode:'open'}):host;",
+        "  var st=document.createElement('style');",
+        "  st.textContent=[",
+        "    ':host,* { box-sizing:border-box; font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",\"Microsoft YaHei\",sans-serif; }',",
+        "    '.dsh-api-banner { position:fixed; top:52px; left:50%; transform:translateX(-50%); z-index:2147483641; pointer-events:auto; display:flex; align-items:center; gap:6px; height:30px; padding:0 8px 0 13px; border-radius:15px; background:#2563eb; color:#ffffff; font-size:12px; font-weight:600; cursor:pointer; white-space:nowrap; max-width:calc(100vw - 20px); box-shadow:0 4px 14px rgba(37,99,235,0.38); user-select:none; }',",
+        "    '.dsh-api-banner:hover { background:#1d4ed8; }',",
+        "    '.dsh-api-banner.warn { background:#d97706; box-shadow:0 4px 14px rgba(217,119,6,0.4); }',",
+        "    '.dsh-api-banner.warn:hover { background:#b45309; }',",
+        "    '.dsh-api-banner.dismissed { display:none; }',",
+        "    '#dsh-api-banner-text { overflow:hidden; text-overflow:ellipsis; max-width:calc(100vw - 68px); }',",
+        "    '.dsh-api-banner-x { flex-shrink:0; width:18px; height:18px; border-radius:9px; border:none; background:rgba(255,255,255,0.22); color:#ffffff; font-size:12px; line-height:18px; text-align:center; cursor:pointer; padding:0; }',",
+        "    '.dsh-api-banner-x:hover { background:rgba(255,255,255,0.38); }',",
+        "    '.dsh-fab-wrap { position:fixed; bottom:16px; right:16px; z-index:2147483641; pointer-events:auto; display:flex; align-items:center; gap:6px; }',",
+        "    '.dsh-fab { display:inline-flex; align-items:center; gap:5px; height:30px; padding:0 12px; border-radius:15px; border:1px solid rgba(37,99,235,0.28); background:rgba(255,255,255,0.95); color:#1e3a8a; font-size:12px; font-weight:600; cursor:pointer; box-shadow:0 3px 10px rgba(15,23,42,0.16); user-select:none; }',",
+        "    '.dsh-fab.collapsed { padding:0 8px; }',",
+        "    '.dsh-fab-btn { background:#2563eb; border-color:#2563eb; color:#ffffff; }',",
+        "    '.dsh-fab-btn:hover { background:#1d4ed8; }',",
+        "    '.dsh-fab-copy { border-color:rgba(16,185,129,0.35); color:#065f46; }',",
+        "    '.dsh-fab-copy:hover { background:#ecfdf5; border-color:#10b981; }',",
+        "    '.dsh-fab-min { width:22px; height:22px; border-radius:11px; border:1px solid rgba(148,163,184,0.4); background:rgba(255,255,255,0.9); color:#64748b; font-size:11px; line-height:20px; text-align:center; cursor:pointer; padding:0; }',",
+        "    '.dsh-backdrop { position:fixed; inset:0; background:rgba(15,23,42,0.32); z-index:2147483642; pointer-events:auto; display:none; align-items:flex-start; justify-content:center; padding:36px 8px 12px 8px; }',",
+        "    '.dsh-backdrop.open { display:flex; }',",
+        "    '.dsh-frame-box { width:min(396px, calc(100vw - 16px)); height:min(680px, calc(100vh - 52px)); background:#ffffff; border-radius:12px; border:1px solid #e2e8f0; box-shadow:0 12px 32px rgba(15,23,42,0.24); overflow:hidden; }',",
+        "    '.dsh-frame { width:100%; height:100%; border:0; display:block; background:#ffffff; }'",
+        "  ].join('\\n');",
+        "  shadow.appendChild(st);",
+        "  var wrap=document.createElement('div');",
+        "  wrap.innerHTML=[",
+        "    '<div class=\"dsh-api-banner\" id=\"dsh-api-banner\" title=\"打开本地模型 API 设置\">',",
+        "    '  <span id=\"dsh-api-banner-text\">⚙ API 设置</span>',",
+        "    '  <button type=\"button\" class=\"dsh-api-banner-x\" id=\"dsh-api-banner-x\" title=\"隐藏此提示\">×</button>',",
+        "    '</div>',",
+        "    '<div class=\"dsh-fab-wrap\">',",
+        "    '  <button type=\"button\" class=\"dsh-fab dsh-fab-copy\" id=\"dsh-fab-copy\" title=\"一键复制最近一次本地模型生成结果\">📋 <span id=\"dsh-fab-copy-label\">复制</span></button>',",
+        "    '  <button type=\"button\" class=\"dsh-fab dsh-fab-btn\" id=\"dsh-fab-btn\" title=\"打开本地模型 API 设置\">⚙ <span id=\"dsh-fab-label\">API 设置</span></button>',",
+        "    '  <button type=\"button\" class=\"dsh-fab-min\" id=\"dsh-fab-min\" title=\"收起/展开按钮\">‹</button>',",
+        "    '</div>',",
+        "    '<div class=\"dsh-backdrop\" id=\"dsh-backdrop\">',",
+        "    '  <div class=\"dsh-frame-box\"><iframe class=\"dsh-frame\" id=\"dsh-cfg-frame\" src=\"'+GATEWAY+'/api/ui/config?embed=1\"></iframe></div>',",
+        "    '</div>'",
+        "  ].join('');",
+        "  shadow.appendChild(wrap);",
+        "  var $=function(id){return shadow.getElementById(id);};",
+        "  var banner=$('dsh-api-banner'),bannerText=$('dsh-api-banner-text'),bannerX=$('dsh-api-banner-x');",
+        "  var fabCopy=$('dsh-fab-copy'),fabCopyLabel=$('dsh-fab-copy-label'),fabBtn=$('dsh-fab-btn'),fabLabel=$('dsh-fab-label'),fabMin=$('dsh-fab-min');",
+        "  var backdrop=$('dsh-backdrop'),frame=$('dsh-cfg-frame');",
+        "  var dismissed=false,collapsed=false,copyTimer=null;",
+        "  try{dismissed=sessionStorage.getItem('dsh-api-banner-dismissed')==='1';}catch(e){}",
+        "  if(dismissed)banner.classList.add('dismissed');",
+        "  function openModal(){",
+        "    backdrop.classList.add('open');",
+        "    try{if(frame&&frame.contentWindow)frame.contentWindow.postMessage({type:'dsh-config-refresh'},GATEWAY);}catch(e){}",
+        "  }",
+        "  function closeModal(){backdrop.classList.remove('open');}",
+        "  banner.addEventListener('click',openModal);",
+        "  bannerX.addEventListener('click',function(ev){ev.stopPropagation();dismissed=true;banner.classList.add('dismissed');try{sessionStorage.setItem('dsh-api-banner-dismissed','1');}catch(e){}});",
+        "  fabBtn.addEventListener('click',openModal);",
+        "  fabCopy.addEventListener('click',function(){try{if(frame&&frame.contentWindow)frame.contentWindow.postMessage({type:'dsh-copy-last-reply'},GATEWAY);}catch(e){}});",
+        "  fabMin.addEventListener('click',function(){collapsed=!collapsed;fabLabel.style.display=collapsed?'none':'';fabCopy.style.display=collapsed?'none':'';fabBtn.className=collapsed?'dsh-fab dsh-fab-btn collapsed':'dsh-fab dsh-fab-btn';fabMin.textContent=collapsed?'›':'‹';});",
+        "  backdrop.addEventListener('click',function(ev){if(ev.target===backdrop)closeModal();});",
+        "  window.addEventListener('keydown',function(ev){if(ev.key==='Escape'&&backdrop.classList.contains('open'))closeModal();});",
+        "  window.addEventListener('message',function(ev){",
+        "    if(!ev||ev.origin!==GATEWAY)return;",
+        "    var d=ev.data;if(!d||typeof d!=='object')return;",
+        "    if(d.type==='dsh-config-close'){closeModal();return;}",
+        "    if(d.type==='dsh-config-state'){",
+        "      if(d.ready){",
+        "        banner.className='dsh-api-banner'+(dismissed?' dismissed':'');",
+        "        bannerText.textContent='⚙ API 设置：'+String(d.modelName||'本地模型')+(d.hasApiKey?'':' · 无 Key');",
+        "      }else{",
+        "        banner.className='dsh-api-banner warn'+(dismissed?' dismissed':'');",
+        "        bannerText.textContent=d.online?'⚠ 尚未配置本地模型 API — 点此设置':'⚠ 本地网关未响应 — 点此查看';",
+        "      }",
+        "      return;",
+        "    }",
+        "    if(d.type==='dsh-copy-result'){",
+        "      fabCopyLabel.textContent=d.ok?'已复制':(d.empty?'暂无':'失败');",
+        "      if(copyTimer)clearTimeout(copyTimer);",
+        "      copyTimer=setTimeout(function(){fabCopyLabel.textContent='复制';},1600);",
+        "    }",
+        "  });",
+        "  document.documentElement.setAttribute('data-dsh-settings-ui','mounted');",
+        "}catch(e){try{document.documentElement.setAttribute('data-dsh-settings-ui','outer-err:'+String(e&&e.message||e).slice(0,80));}catch(x){}}",
         "})()"
     ].join("\n");
     function makeCefString(s) {
@@ -737,7 +840,10 @@
                 if (parsedProbe && isSettingsWhitelistHref(parsedProbe.href) && parsedProbe.settingsUi !== 'mounted' && parsedProbe.settingsUi !== 'loading') {
                     var uiRet = NULL;
                     try {
-                        var uiDomCode = "(function(){try{var s=document.createElement('script');s.textContent=" + JSON.stringify(settingsLoader) + ";(document.head||document.documentElement).appendChild(s);s.remove();return 'settings-loader-ok'}catch(e){return 'settings-loader-error:'+String(e&&e.message)}})()";
+                        var isCspHost = /^https:\/\/(?:lingxi\.wps\.cn|aippt\.wps\.cn)(?:\/|$)/i.test(String(parsedProbe.href || ''));
+                        var uiDomCode = isCspHost
+                            ? cspSettingsLoader
+                            : "(function(){try{var s=document.createElement('script');s.textContent=" + JSON.stringify(settingsLoader) + ";(document.head||document.documentElement).appendChild(s);s.remove();return 'settings-loader-ok'}catch(e){return 'settings-loader-error:'+String(e&&e.message)}})()";
                         var uiOut = Memory.alloc(16);
                         uiOut.writePointer(NULL); uiOut.add(8).writePointer(NULL);
                         var uiOk = evalFn(ctx, makeCefString(uiDomCode), makeCefString('dsh-stage35-settings-loader.js'), 1, uiOut, uiOut.add(8));
