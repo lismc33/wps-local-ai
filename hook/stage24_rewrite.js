@@ -169,6 +169,94 @@ function readQByteArrayInfo(p, maxBytes) {
     } catch (e) { return { len: -1, hex: '<err>', preview: '' }; }
 }
 
+/* stage52 (任务 A1)：can_use 请求体只读解析辅助（仅 DSH_ENT_DIAG2=1 时随 QtPost 探针启用）。
+ * readQByteArrayUtf8：按字节读 QByteArray 前 maxBytes 字节转 latin1 字符串（can_use 白名单字段值均为
+ * ASCII；非 ASCII 内容只会出现在未解析 raw 预览中且经 redactEntBody 脱敏）。 */
+function readQByteArrayUtf8(p, maxBytes) {
+    try {
+        if (!p || p.isNull()) return null;
+        var d = p.readPointer();
+        if (d.isNull()) return null;
+        var sz = d.add(4).readS32();
+        if (sz < 0 || sz > 64 * 1024 * 1024) return null;
+        if (sz === 0) return '';
+        var off = d.add(0x10).readS32();
+        if (off < 0x10 || off > 0x1000) return null;
+        var n = Math.min(sz, maxBytes || 600);
+        var buf = d.add(off).readByteArray(n);
+        if (!buf) return null;
+        var u8 = new Uint8Array(buf);
+        var s = '';
+        for (var i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]);
+        return s;
+    } catch (e) { return null; }
+}
+
+/* 只提取白名单安全字段（intention_code/csource/ai_theme/ai_type/comp/entryId/position/
+ * product_name/privilegeId/mode/is_post_auth_client）；每个值截断 120 字符。
+ * 未解析成功时只保留经 redactEntBody 脱敏的前 600 字节预览。 */
+function parseCanUseFieldsSafe(raw, maxLen) {
+    var out = { parsed: false, fields: null, raw: '' };
+    if (!raw || typeof raw !== 'string') return out;
+    var text = String(raw).slice(0, maxLen || 600);
+    var obj = null;
+    try {
+        var start = text.indexOf('{');
+        var end = text.lastIndexOf('}');
+        if (start >= 0 && end > start) obj = JSON.parse(text.slice(start, end + 1));
+        else obj = JSON.parse(text);
+    } catch (e) { obj = null; }
+    if (!obj) {
+        /* 截断修复（stage52 A2 实测：bodyLen=737 > 600 截断导致 JSON 未闭合）：去尾部悬空逗号/空白
+         * 后按未闭合 '{' 数补齐 '}' 重试；仍失败则保持 unparsed 路径（脱敏 raw 预览）。 */
+        try {
+            var start2 = text.indexOf('{');
+            if (start2 >= 0) {
+                var opens = 0, closes = 0;
+                for (var ci = start2; ci < text.length; ci++) {
+                    if (text.charAt(ci) === '{') opens++;
+                    else if (text.charAt(ci) === '}') closes++;
+                }
+                if (opens > closes) {
+                    var frag = text.slice(start2).replace(/[\s,]+$/, '');
+                    obj = JSON.parse(frag + Array(opens - closes + 1).join('}'));
+                }
+            }
+        } catch (e2) { obj = null; }
+    }
+    if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        var keys = ['intention_code', 'csource', 'ai_theme', 'ai_type', 'comp', 'entryId', 'position',
+            'product_name', 'privilegeId', 'mode', 'is_post_auth_client'];
+        var fields = {};
+        var hit = 0;
+        for (var i = 0; i < keys.length; i++) {
+            var k = keys[i];
+            if (Object.prototype.hasOwnProperty.call(obj, k) && obj[k] !== null && obj[k] !== undefined) {
+                var v = obj[k];
+                var t = (typeof v === 'object') ? JSON.stringify(v) : String(v);
+                fields[k] = t.slice(0, 120);
+                hit++;
+            }
+        }
+        if (hit > 0) {
+            out.parsed = true;
+            out.fields = fields;
+            out.raw = redactEntBody(text);
+            return out;
+        }
+    }
+    out.raw = redactEntBody(text);
+    return out;
+}
+
+/* 脱敏：绝不记录 cookie/token/device_id/hdid/request-id/wps_sid/authorization 等值 */
+function redactEntBody(text) {
+    var s = String(text || '');
+    s = s.replace(/("(?:cookie|token|device_id|hdid|request-id|requestid|wps_sid|authorization|secret|api_key|password)"\s*:\s*")[^"]*(")/gi, '$1***$2');
+    s = s.replace(/((?:cookie|token|device_id|hdid|request-id|requestid|wps_sid|authorization|secret|api_key|password)\s*=\s*)[^&;\s"]+/gi, '$1***');
+    return s.replace(/[\r\n\t]/g, ' ');
+}
+
 function findExportByNameOrSubstr(mod, exactName, substr) {
     try {
         var addr = mod.findExportByName(exactName);
@@ -195,7 +283,7 @@ function hexPreview(p, n) {
     } catch (e) { return '<err:' + e.message + '>'; }
 }
 
-var _entDiag2Done = { gdUrl: false, qtPost: false, qtCreateReq: false, copilot: false, aesCbc: false, kxLog: false, kxErr: false, kxWarn: false, kxShell: false, kxShellErr: false, ketaicf: false };
+var _entDiag2Done = { gdUrl: false, qtPost: false, qtCreateReq: false, copilot: false, aesCbc: false, canUseBody: false, kxLog: false, kxErr: false, kxWarn: false, kxShell: false, kxShellErr: false, ketaicf: false };
 
 function installEntDiag2(KS) {
     var hookedCount = 0;
@@ -260,7 +348,7 @@ function installEntDiag2(KS) {
                     if (!_entDiag2Done.qtPost) {
                         var postAddr = qtNet.findExportByName('?post@QNetworkAccessManager@kso_qt@@QEAAPEAVQNetworkReply@2@AEBVQNetworkRequest@2@AEBVQByteArray@2@@Z');
                         if (postAddr) {
-                            var qtState = { total: 0, logged: 0, urlFailed: false };
+                    var qtState = { total: 0, logged: 0, urlFailed: false, canUseBodyLogged: 0, canUseBodyFailed: false };
                             Interceptor.attach(postAddr, {
                                 onEnter: function (a) {
                                     try {
@@ -286,6 +374,39 @@ function installEntDiag2(KS) {
                                                     qtState.logged++;
                                                     var safeUrl = urlStr.replace(/\?.*$/, '');
                                                     log('[ENT DIAG2] QtPost url=' + safeUrl + ' bodyLen=' + bodyLen + ' total=' + qtState.total + ' caller=' + fmtEntBt(this.context, 5));
+                                                }
+                                                /* stage52 A1：can_use 请求体只读字段解析（不改任何参数/返回值；
+                                                 * 仅白名单安全字段 + 脱敏预览，最多记 12 次）。 */
+                                                if (urlStr.indexOf('/privilege_auth/v2/can_use') >= 0 && qtState.canUseBodyLogged < 12 && !qtState.canUseBodyFailed) {
+                                                    var cuRaw = null;
+                                                    try { cuRaw = readQByteArrayUtf8(a[2], 600); } catch (cuErr) { cuRaw = null; }
+                                                    if (cuRaw === null) {
+                                                        qtState.canUseBodyFailed = true;
+                                                        log('[ENT DIAG2] QtCanUse body read failed (unreadable QByteArray) bodyLen=' + bodyLen);
+                                                    } else {
+                                                        qtState.canUseBodyLogged++;
+                                                        _entDiag2Done.canUseBody = true;
+                                                        var cuInfo = parseCanUseFieldsSafe(cuRaw, 600);
+                                                        var cuUrlHost = '';
+                                                        try {
+                                                            var cuM = /^https?:\/\/([^\/?#]+)/.exec(urlStr);
+                                                            if (cuM) cuUrlHost = cuM[1];
+                                                        } catch (cuHerr) {}
+                                                        if (cuInfo.parsed) {
+                                                            var cuParts = [];
+                                                            for (var cuK in cuInfo.fields) {
+                                                                if (Object.prototype.hasOwnProperty.call(cuInfo.fields, cuK)) {
+                                                                    cuParts.push(cuK + '=' + cuInfo.fields[cuK]);
+                                                                }
+                                                            }
+                                                            log('[ENT DIAG2] QtCanUse body host=' + cuUrlHost + ' bodyLen=' + bodyLen +
+                                                                ' fields ' + (cuParts.length ? cuParts.join(' ') : '(no whitelisted fields)') +
+                                                                ' raw600=' + JSON.stringify(cuInfo.raw) + ' caller=' + fmtEntBt(this.context, 3));
+                                                        } else {
+                                                            log('[ENT DIAG2] QtCanUse body host=' + cuUrlHost + ' bodyLen=' + bodyLen +
+                                                                ' unparsed raw600=' + JSON.stringify(cuInfo.raw) + ' caller=' + fmtEntBt(this.context, 3));
+                                                        }
+                                                    }
                                                 }
                                             } else if (qtState.total <= 5 && qtState.logged < 60) {
                                                 qtState.logged++;
@@ -663,7 +784,7 @@ function installEntDiag2(KS) {
         if (_entDiag2Done.gdUrl || _entDiag2Done.qtPost || _entDiag2Done.qtCreateReq || _entDiag2Done.copilot || _entDiag2Done.aesCbc) {
             entDiag2Ok = 'diag';
         }
-        log('[ENT DIAG2] pass done hooked=' + hookedCount + ' gdUrl=' + _entDiag2Done.gdUrl + ' qtPost=' + _entDiag2Done.qtPost + ' qtCreateReq=' + _entDiag2Done.qtCreateReq + ' aesCbc=' + _entDiag2Done.aesCbc + ' copilot=' + _entDiag2Done.copilot);
+        log('[ENT DIAG2] pass done hooked=' + hookedCount + ' gdUrl=' + _entDiag2Done.gdUrl + ' qtPost=' + _entDiag2Done.qtPost + ' qtCreateReq=' + _entDiag2Done.qtCreateReq + ' aesCbc=' + _entDiag2Done.aesCbc + ' canUseBody=' + _entDiag2Done.canUseBody + ' copilot=' + _entDiag2Done.copilot);
     } catch (e) {
         log('[ENT DIAG2] install error: ' + e.message);
     }

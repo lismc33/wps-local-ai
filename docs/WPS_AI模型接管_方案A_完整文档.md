@@ -1,9 +1,9 @@
 # WPS AI 模型接管（方案 A）— 完整项目文档（优化版）
 
-> 版本：v2.4（2026-12-23 v1.2.2 同步，覆盖 stage42–50；编年原文见 `docs\archive\WPS_AI模型接管_方案A_完整文档_编年版_20261220.md`）
+> 版本：v2.5（2026-12-24 v1.2.3 同步，覆盖 stage42–52；编年原文见 `docs\archive\WPS_AI模型接管_方案A_完整文档_编年版_20261220.md`）
 > 目标宿主：WPS Office 12.1.0.30323 个人版 x64（安装目录 `D:\Users\WPS Office\12.1.0.30323`）
 > 项目目录：`D:\AI agent\WPS AI\dsh-wps-local-ai`
-> 冻结版本：`release\v1.2.2-20261223`（MANIFEST 见目录内；前序快照 `release\v1.2.1-20261223`、`release\v1.2.0-20261222`、`release\v1.1.0-20261221`、`release\v1.0.0-20261220`）
+> 冻结版本：`release\v1.2.3-20261224`（MANIFEST 见目录内；前序快照 `release\v1.2.2-20261223`、`release\v1.2.1-20261223`、`release\v1.2.0-20261222`、`release\v1.1.0-20261221`、`release\v1.0.0-20261220`）
 
 ---
 
@@ -16,7 +16,7 @@
 回复按 WPS 期望的流式格式注回；同时通过 **MCP**（`mcp\wps-ai-mcp.mjs`）让外部 Agent（DSH / WorkBuddy / ZCode 等）
 使用同一能力读写 WPS 文档。
 
-### 0.2 当前状态（2026-12-23 v1.2.2，覆盖 stage42–50）
+### 0.2 当前状态（2026-12-24 v1.2.3，覆盖 stage42–52）
 
 | 项 | 状态 |
 |---|---|
@@ -30,6 +30,7 @@
 | 回退链路：关网关/卸 hook → 官方 AI 可用 | ✅ 多次实证（不改安装目录/hosts/证书/代理，零 `taskkill`） |
 | 权益桩 / 加密信道 / 证据日志（stage42–47） | ✅ 统一权益桩 `entitlement-stub.mjs`、P0 `personalaibus` 调用方限定改写（`DSH_ENT_REWRITE=0` 可回退）、`/api/v2/*` AES-256-CBC 透明加解密 `v2-crypto.mjs`（`DSH_V2_CRYPTO=0` 可关）、V5 AESGCM 单行紧凑 JSON、脱敏 `gateway_model_calls.jsonl`；Excel 写公式 + PDF 全文总结/划选解释实机闭环 |
 | 稳定性与已知限制 | ✅ 全程 `0xc0000409` 0 次；已知限制：① #8 复制（cowork 宿主限制，已通过右上角设置浮层「复制本次结果」按钮缓解）；② 停止生成时宿主丢弃未完成草稿（DIAG13）；③ 扫描件 OCR 已支持（§7.11，误字率随扫描质量下降）；④ Excel 条件格式已闭环（§7.10），「已完成标记」提示条极短、验收以 COM 为准 |
+| 扫描件原生 UI「全文总结」实机（stage52 定位） | △ 权益链路已通（`kcopilotentrylite` 发起 `wps_pdf_docsummerize` can_use bodyLen=737 经 P0 改写进网关放行；`kpdfaisearch` 的 can_use 实测为 `wps_pdf_smartsearch` 背景调用，与卡点无关）；卡点为 `/office/v5/ai/ext/file/uploads/parts` 云端解析上传模拟缺失（`kaichatclient.DLL` 分片循环、无 `uploads/complete`），流程未达本地 `upload_url_batch → PUT → docsummerize`；真实路径脚本级断言由 `gateway\stage52_docsummerize_ocr_selftest.mjs` 4/4 闭环（§7.12） |
 
 ### 0.3 怎么用（安装 / 卸载 / 启停）
 
@@ -655,6 +656,14 @@ gateway\.cache\ai-encryption-key.pem 本地 RSA-2048 密钥
 - **证据（`gateway\stage50_ocr_selftest.mjs` 5/5 + `gateway\stage50_gatewaylog_selftest.mjs` PASS）**：直跑 `extract-winocr.ps1`（ok/langUsed/chars 契约）→ 图片上传 OCR（textLen=146，2.4s）→ 扫描 PDF 逐页 OCR（textLen=147，pages=[{page:1,chars:147}]，3.6s，PyMuPDF 无文字层夹具）→ OCR 正文进入本地模型 prompt（断言夹具标记词命中）→ `pdf_ocr.log` 字段齐全且无 OCR 全文/`sk-`/Cookie；网关日志镜像断言「有 listening 行 + ISO 前缀 + 无 apiKey + stdout 不变」。06_whatsnew 弹窗实测：冷启动/主页不自动弹出，入口在主页右上 ⚙ 菜单「**新功能介绍**」，Win32 驱动打开「WPS Office 新变化」版本更新日志页留档 `hook\stage50_shots\06_whatsnew.png`（全屏 146597 字节）。
 - **发布**：`package.json` 1.2.2（check **36 步**，新增两个 stage50 自测）；`hook\verify-after-upgrade.ps1` 新增 `ep.upload_url_batch` 与 `gw.ocr-script` 两项（30 → **32**）；全量自测 15/15 EXIT=0；`verify-after-upgrade` `OK=32 RETEST=0 FAIL=0 VERDICT=OK`；`scripts\stage37_install_selftest.ps1` 3/3（WPS 进程集合稳定后复跑 PASS）；快照 `release\v1.2.2-20261223\` 冻结（含 MANIFEST 逐文件 SHA256 与禁止文件计数=0）；v1.2.1 及更早快照原样保留。详见 `hook\stage50_acceptance.md`、`hook\stage50_diag_report.md`。
 
+### 7.12 Stage 52（42-J，2026-12-24，v1.2.3）— kpdfaisearch can_use 定论、扫描件原生 UI 实机复测与新卡点定位
+
+- **范围与定位**：v1.2.3 = 「扫描件原生 WPS 实机闭环复测 + kpdfaisearch can_use 只读定论 + `kdocs_pdf_docsummerize` 真实路径脚本级断言」；无行为变更（stage45 SCOPED_REWRITE 白名单未扩），唯一代码增量为 `hook\stage24_rewrite.js` ENT DIAG2 的 **QtCanUse 只读 body 字段探针**（仅 `DSH_ENT_DIAG2=1` 生效：`/privilege_auth/v2/can_use` 的 QtPost body 按 JSON 白名单字段 `intention_code/csource/ai_theme/ai_type/comp/entryId/position/product_name/privilegeId/mode/is_post_auth_client` 解析（含 600 字节截断括号修复），敏感字段（cookie/token/device_id/hdid/request-id 等）一律脱敏；并入既有 `ent-diag2 probes` selfcheck 条目）。
+- **任务 A 定论（kpdfaisearch）**：打开 PDF 窗口即触发的 `[P0 ent-passthru] personalaibus caller=kpdfaisearch.dll+0x5bf3` 对应 QtPost `https://personal-ai-bus.wps.cn/privilege_auth/v2/can_use` **bodyLen=600**，QtCanUse 探针实测字段为 `intention_code=wps_pdf_smartsearch / csource=pc_pdf_aipublic / ai_theme=task_pane / ai_type=pdf_smartsearch / comp=pdf / product_name=wps-pdf-pc / open_position=taskpane` —— **它是 PDF 智能搜索任务窗格的背景权益调用，不是 `wps_pdf_docsummerize`**；按任务书决策树不改写白名单（B4 不适用）。点击「全文总结」的真实 can_use 由 `kcopilotentrylite.dll` 发起（QtPost `http://127.0.0.1:8788/privilege_auth/v2/can_use` **bodyLen=737**，`[P0 ENT REWRITE] caller=kcopilotentrylite.dll+0x1346d`），body 字段 `intention_code=wps_pdf_docsummerize / csource=pc_pdf_ai_docsummerize / ai_type=AI_dialog / comp=pdf / position=wps_pdf_docsummerize_toolbar / privilegeId=aigc_pdf / product_name=wps-pdf-pc / is_post_auth_client=false / payconfig=pc_ai_base`，权益桩放行——**未发生官方拒绝**。
+- **任务 B 实机（新窗口 webview 存活，与 stage51 僵死态不同）**：新开夹具窗口 AI 侧栏/面板请求经 shim 正常进网关；「全文总结」面板正常打开。1p/2p 扫描夹具实机序列（wps_requests.jsonl 原文统计）：`can_use×1（wps_pdf_docsummerize）→ /office/v5/ai/ext/file/uploads×1 → ext/file/uploads/parts×2528（1p）/×1378（2p）+ encryption/info×2529/×1379 → Esc 后 uploads/cancel×1`；**无 sessions/create、无 upload_url_batch、无本地 PUT /local/pdf-upload、无 kdocs_pdf_docsummerize**；`pdf_ocr.log` 零新增、`gateway_model_calls.jsonl` 零新增，面板停留「正在解析文章...」直至 Esc（截图 `01_scan_1p_summary.png` / `02_scan_2p_summary.png`）。**新卡点定位（非 stage51 三分类 a/b/c 任何一项）**：扫描件（无文字层 PDF）的「全文总结」前置走 `kaichatclient.DLL` 经 QtPost 的 `/office/v5/ai/ext/file/*` 云端解析上传协议，网关现行降级响应（pdf-bridge §4 兼容降级）不被客户端接受 → 分片循环、无 `uploads/complete`，流程永远到不了 stage48 文本 PDF 的 `sessions/create → upload_url_batch → PUT → docsummerize` 本地路径。`DSH_PDF_LOCAL_OCR=0` 回退对照（03_scan_ocr_off.png）UI 表现与默认完全一致（OCR 阶段未到达）。修复该卡点需实现 `ext/file/uploads` 分片/完成协议模拟并在解析请求处接入本地 OCR 正文，属行为变更，留待操作者决策（本阶段未改）。
+- **任务 C（脚本级断言）**：新增 `gateway\stage52_docsummerize_ocr_selftest.mjs`（npm check **37 步**）：隔离网关上传自建无文字层扫描 PDF → `byOcr:true`；`POST /office/v5/ai/aigc/completions/compose/kdocs-pdf/kdocs_pdf_docsummerize`（无 inlineText，stream:false）→ 响应含本地模型摘要且 OCR 正文经 `getLatestUploadedPdfText()` 进入 prompt；`gateway_model_calls.jsonl` 出现 `kdocs_pdf_docsummerize` 行（ok=true/degraded=false）；`DSH_PDF_LOCAL_OCR=0` 对照 `byOcr:false/textLen:0` 且 prompt 无 OCR 正文。**4/4 PASSED**。
+- **发布**：`package.json` 1.2.3；快照 `release\v1.2.3-20261224\` 冻结；全量回归 EXIT=0（stage50_ocr 5/5、stage50_gatewaylog、stage52 4/4、stage42 5/5、stage43 7/7、stage46_logging 4/4、stage46_pdf_local 2/2、stage47 4/4、stage49 5/5、stage38 7/7、stage39 8/8、stage40 8/8、stage36_mcp 6/6）；`verify-after-upgrade` `OK=32 RETEST=0 FAIL=0 VERDICT=OK`；status-hook 全绿（7 hook points OK、consistency OK、polluted=0）。详见 `hook\stage50_acceptance.md` §十。
+
 ---
 
 ## 8. 运维与排障
@@ -699,7 +708,8 @@ dsh-wps-local-ai\
 ├─ mcp\                         wps-ai-mcp.mjs（v0.2.0，15 工具）+ stage36_mcp_selftest.mjs + README.md
 ├─ addins\wps|et|wpp|shared\    加载项（旧 DSH AI 侧边栏方案；默认不注册，仅 --with-addins 启用）
 ├─ hook\                        全部 hook/探针/自动化脚本 + stage24..40 验收 + selfcheck/watchdog 文件
-├─ release\v1.2.2-20261223\     v1.2.2 冻结快照（docs/gateway/hook/mcp/scripts + MANIFEST.md，当前发布）
+├─ release\v1.2.3-20261224\     v1.2.3 冻结快照（docs/gateway/hook/mcp/scripts + MANIFEST.md，当前发布）
+├─ release\v1.2.2-20261223\     v1.2.2 历史快照 + MANIFEST.md
 ├─ release\v1.2.1-20261223\     v1.2.1 历史快照 + MANIFEST.md
 ├─ release\v1.2.0-20261222\     v1.2.0 历史快照 + MANIFEST.md
 ├─ release\v1.1.0-20261221\     v1.1.0 历史快照 + MANIFEST.md
