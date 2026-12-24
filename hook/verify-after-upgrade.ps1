@@ -63,6 +63,7 @@ $eps = @(
   @{ Id = 'ep.sessions/list';     Method = 'POST'; Path = '/office/v5/ai/sessions/list'; Body = '{"offset":0,"limit":5}'; Expect = 'data' },
   @{ Id = 'ep.history/list';      Method = 'POST'; Path = '/office/v5/ai/sessions/history/list'; Body = '{"session_ids":[]}'; Expect = 'data' },
   @{ Id = 'ep.sessions/create';   Method = 'POST'; Path = '/office/v5/ai/sessions/create'; Body = '{"filter":{"product":"wps","component":"wps","client_type":"wps","entry":"history","carrier":"wps"},"scene":{"type":1,"id":"history","symbol":"history"}}'; Expect = 'session_id' },
+  @{ Id = 'ep.upload_url_batch';  Method = 'GET';  Path = '/office/v5/ai/generator/document/upload_url_batch?count=1'; Body = $null; Expect = 'ks3_link' },
   @{ Id = 'gw.hook-status';       Method = 'GET';  Path = '/api/hook-status'; Body = $null; Expect = 'attachedWps' }
 )
 foreach ($e in $eps) {
@@ -76,6 +77,16 @@ foreach ($e in $eps) {
   } catch {
     $rows += Row 'FAIL' $e.Id ("gateway unreachable or error: {0} (start-hook.bat start)" -f $_.Exception.Message)
   }
+}
+
+# ---- 2b. stage50 OCR asset (gateway\extract-winocr.ps1 must exist next to pdf-bridge.mjs) ----
+$ocrScript = Join-Path (Split-Path $hook -Parent) 'gateway\extract-winocr.ps1'
+if (Test-Path -LiteralPath $ocrScript) {
+  $bytes = (Get-Item -LiteralPath $ocrScript).Length
+  if ($bytes -gt 2000) { $rows += Row 'OK' 'gw.ocr-script' ("extract-winocr.ps1 present, {0} bytes" -f $bytes) }
+  else { $rows += Row 'RETEST' 'gw.ocr-script' ("extract-winocr.ps1 suspiciously small ({0} bytes)" -f $bytes) }
+} else {
+  $rows += Row 'FAIL' 'gw.ocr-script' 'gateway\extract-winocr.ps1 missing (stage50 OCR disabled / broken install)'
 }
 
 # ---- 3. cowork WebSocket handshake (raw TCP + HTTP upgrade; no WS library needed) ----

@@ -37,6 +37,36 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const CONFIG_PATH = process.env.DSH_GATEWAY_CONFIG || fileURLToPath(new URL("./config.json", import.meta.url));
 const ABORT_REQUEST_DIR = join(ROOT, ".cache", "abort-requests");
 
+/* stage50 (42-H2/v1.2.2)：DSH_GATEWAY_LOG 把网关控制台日志镜像落盘（默认 hook\gateway.log）。
+ * 只镜像 console.log / console.error 的文本行（前缀 ISO 时间戳），stdout / stderr 行为不变；
+ * 镜像前做一次轻量脱敏，绝不落 Cookie / token / apiKey / wps_sid。 */
+const GATEWAY_LOG = process.env.DSH_GATEWAY_LOG || join(process.env.DSH_HOOK_DIR || join(ROOT, "hook"), "gateway.log");
+let gatewayLogChain = Promise.resolve();
+function mirrorGatewayLogLine(line) {
+  gatewayLogChain = gatewayLogChain
+    .then(() => mkdir(dirname(GATEWAY_LOG), { recursive: true }))
+    .then(() => appendFile(GATEWAY_LOG, line, "utf8"))
+    .catch(() => { /* logging must never break the gateway */ });
+}
+function mirrorConsoleArgs(args) {
+  try {
+    const text = args.map((a) => {
+      if (typeof a === "string") return a;
+      if (a instanceof Error) return String(a.message || a);
+      try { return JSON.stringify(a); } catch { return String(a); }
+    }).join(" ");
+    const redacted = text.replace(
+      /((api[_-]?key|token|cookie|authorization|wps_sid)\s*[=:]\s*)("[^"]*"|[^\s,;}"']+)/gi,
+      "$1***"
+    );
+    mirrorGatewayLogLine(`[${new Date().toISOString()}] ${redacted}\n`);
+  } catch { /* ignore */ }
+}
+const origConsoleLog = console.log.bind(console);
+const origConsoleError = console.error.bind(console);
+console.log = (...args) => { origConsoleLog(...args); mirrorConsoleArgs(args); };
+console.error = (...args) => { origConsoleError(...args); mirrorConsoleArgs(args); };
+
 const config = JSON.parse(await readFile(CONFIG_PATH, "utf8"));
 const host = config.host || "127.0.0.1";
 const port = Number(process.env.GATEWAY_PORT || config.port || 8788);

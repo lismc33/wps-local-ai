@@ -1,9 +1,9 @@
-# dsh-wps-local-ai — WPS AI 模型接管（方案 A）v1.2.1（2026-12-23，覆盖 stage42–49）
+# dsh-wps-local-ai — WPS AI 模型接管（方案 A）v1.2.2（2026-12-23，覆盖 stage42–50）
 
 **换脑不换脸**：保留 WPS 12.1.0.30323 原生 AI 界面（Word 帮我写 / 历史会话 / Excel 表格 AI / PPT 演示 AI / PDF AI），把背后的模型调用替换为本机 OpenAI 兼容 API，并在原生面板内置 `⚙ 本地模型` 设置浮层（热重载）；同一能力通过独立 MCP v0.2.0 暴露给 DSH / WorkBuddy / ZCode，并提供无环境便携一键安装与卸载。
-完整设计文档：`docs\WPS_AI模型接管_方案A_完整文档.md`；各阶段验收：`hook\stageNN_*acceptance.md`（v1.1.0 收官验收：`hook\stage41_release_v1.1.0_acceptance.md`；stage42 权益桩：`hook\stage42_acceptance.md`；stage43：`hook\stage43_acceptance.md`；stage44：`hook\stage44_acceptance.md`；stage45：`hook\stage45_acceptance.md`；stage46：`hook\stage46_acceptance.md`；stage47：`hook\stage47_acceptance.md`；stage48（v1.2.0 发布验收）：`hook\stage48_acceptance.md`；**stage49（v1.2.1 条件格式闭环）：`hook\stage49_acceptance.md`**）；冻结快照：`release\v1.2.1-20261223\MANIFEST.md`（历史：`release\v1.2.0-20261222\`、`release\v1.1.0-20261221\`、`release\v1.0.0-20261220\`）。
+完整设计文档：`docs\WPS_AI模型接管_方案A_完整文档.md`；各阶段验收：`hook\stageNN_*acceptance.md`（v1.1.0 收官验收：`hook\stage41_release_v1.1.0_acceptance.md`；stage42 权益桩：`hook\stage42_acceptance.md`；stage43：`hook\stage43_acceptance.md`；stage44：`hook\stage44_acceptance.md`；stage45：`hook\stage45_acceptance.md`；stage46：`hook\stage46_acceptance.md`；stage47：`hook\stage47_acceptance.md`；stage48（v1.2.0 发布验收）：`hook\stage48_acceptance.md`；stage49（v1.2.1 条件格式闭环）：`hook\stage49_acceptance.md`；**stage50（v1.2.2 扫描件 OCR + 日志落盘）：`hook\stage50_acceptance.md`**）；冻结快照：`release\v1.2.2-20261223\MANIFEST.md`（历史：`release\v1.2.1-20261223\`、`release\v1.2.0-20261222\`、`release\v1.1.0-20261221\`、`release\v1.0.0-20261220\`）。
 
-## 一、能力边界（v1.2.0 四件套 Word / Excel / PPT / PDF 全部 ✅ + 核心 12 项验收 11/1）
+## 一、能力边界（v1.2.2 四件套 Word / Excel / PPT / PDF 全部 ✅ + 扫描件 OCR；核心验收见各 stage 验收）
 
 | 能力 | 状态 | 说明 |
 |---|---|---|
@@ -21,7 +21,7 @@
 | **Word 文字 AI（帮我写 / 历史会话 / 设置浮层）** | ✅（stage24–33 / stage35） | P0 域名改写 `aiapichatserver`/`aiapichatserverv5` + cowork WS + `WpsBlankDraft` 原生写入 + 主世界 shim 历史侧栏 + 设置浮层 |
 | **Excel 表格 AI（写公式 / 修公式 / 解释公式 / 条件格式 / 图表洞察）** | ✅（写公式实机闭环 stage47/48；条件格式实机闭环 stage49） | 复用 P0 `aiapichatserver`/`aiapichatserverv5`（零污染）+ `gateway\v2-crypto.mjs`（`/api/v2/*` AES-256-CBC 透明加解密，`DSH_V2_CRYPTO=0` 可关闭）+ `gateway\ai-encryption.mjs`（原生 V5 SPKI RSA + 24B-IV AESGCM）+ `gateway\et-bridge.mjs`；实机「AI 写公式」输出 `=SUM(A1:A10)` 并求值 `550`（`hook\stage48_shots\01_et_formula.png`）；实机「AI 条件格式」`A6:A10` 标红（COM `FormatConditions.Count=1`、`Interior.Color=255`、`AppliesTo=$A$1:$A$10`，`hook\stage49_shots\01_et_conditional.png`） |
 | **PPT 演示 AI（大纲生成 / 单页正文 / 演讲备注 / 校对 / 风格配色）** | ✅（stage39 实机闭环通过） | `stage31_network.js` `wppMainShim` 主动替换 `WpsRequestImpl`（`11757`/`22888`）、`WpsEncryptRequestImpl`（`49035`/`57300`）与 `LoadRequest`（`10229`/`38454`）严格白名单转发 + `gateway\wpp-bridge.mjs` 接管 `/office/v5/ai/generator/slides/*`、`/slides/*`、`/wpp/proof/*` + V5 AESCBC+RSA 透明加解密与 `aigc/completions/compose` SSE + 设置浮层挂载；真机「AI 检查校对」已实证 `x-client-component: wpp` 闭环返回且面板正常渲染，隔离自测 `stage39_ppt_selftest.mjs` 8/8 通过（stage39） |
-| **PDF AI（伴读问答 / 全文总结 / 划词解释翻译 / 推荐问题 / 校对检索）** | ✅（全文总结 + 划选解释实机全链路通过，stage47/48） | 双目录逆向 `kwebaipdfinsight` 与 `kpdfaigcbox` + `stage31_network.js` `pdfMainShim`（含 `karticlewebcloudsummary`）+ `gateway\pdf-bridge.mjs`；stage46 打通带 `context_info` 的「划选解释」；stage47 实现本地 PDF 上传会话（`upload_url_batch` + `PUT /local/pdf-upload/:id` → `.cache\pdf-uploads\` + 纯 JS PDF 文本提取）与 `kdocs_pdf_docsummerize` 本地模型摘要，stage48 默认模式实机复验「全文总结」与「划选解释」均端到端闭环（`hook\stage48_shots\03_pdf_summarize.png`、`04_pdf_explain.png`） |
+| **PDF AI（伴读问答 / 全文总结 / 划词解释翻译 / 推荐问题 / 校对检索 / 扫描件 OCR）** | ✅（全文总结 + 划选解释实机全链路通过，stage47/48；扫描件 OCR stage50） | 双目录逆向 `kwebaipdfinsight` 与 `kpdfaigcbox` + `stage31_network.js` `pdfMainShim`（含 `karticlewebcloudsummary`）+ `gateway\pdf-bridge.mjs`；stage46 打通带 `context_info` 的「划选解释」；stage47 实现本地 PDF 上传会话（`upload_url_batch` + `PUT /local/pdf-upload/:id` → `.cache\pdf-uploads\` + 纯 JS PDF 文本提取）与 `kdocs_pdf_docsummerize` 本地模型摘要，stage48 默认模式实机复验「全文总结」与「划选解释」均端到端闭环（`hook\stage48_shots\03_pdf_summarize.png`、`04_pdf_explain.png`）；**stage50 扫描件/图片走本地离线 OCR**（`gateway\extract-winocr.ps1`，Windows.Media.Ocr + 2× 预放大；扫描 PDF 先经便携 PyMuPDF 逐页栅格化，总预算 20s、默认前 6 页），OCR 正文进入「全文总结」，审计落 `hook\pdf_ocr.log`（自测 5/5：`gateway\stage50_ocr_selftest.mjs`） |
 | 统一权益桩、P0 权益改写与证据日志（stage42–46） | ✅（实机放行 + 回退对照通过） | `gateway\entitlement-stub.mjs` 放行 `/privilege_auth/v2/can_use` 等（`DSH_ENTITLEMENT_STUB=0` 可关）；stage45 在 `stage24_rewrite.js` P0 增加 `personalaibus` 调用方限定改写（仅 `kcopilotentrylite.dll` 生效，其余模块 `[P0 ent-passthru]`，可用 `DSH_ENT_REWRITE=0` / `--no-ent-rewrite` 关闭回退对照）；stage46 新增 `hook\gateway_model_calls.jsonl` 脱敏模型调用证据日志与 `shouldLog` 精细白名单（记录 `/api/v2/*` 与 404 `/office/v5/ai/*`）；验收见 `hook\stage45_acceptance.md`、`hook\stage46_acceptance.md` |
 
 ## 二、目录
@@ -29,15 +29,15 @@
 ```text
 install.bat  便携一键安装/卸载入口（转发至 scripts\setup-portable.ps1；严格 ASCII-only + CRLF）
 scripts\   setup-portable.ps1（安装/降级/卸载）  autostart-launcher.ps1（Startup 静默启动器）  stage37_install_selftest.ps1（PATH 隔离验收）  install/uninstall-wps-addins.ps1
-gateway\   server.mjs（HTTP/WS 网关；/api/config 热重载与 /api/config/test 探测；/api/ui/settings-overlay.js；/api/hook-status 一致性校验；/api/diag13）
+gateway\   server.mjs（HTTP/WS 网关；/api/config 热重载与 /api/config/test 探测；/api/ui/settings-overlay.js；/api/hook-status 一致性校验；/api/diag13；DSH_GATEWAY_LOG 控制台日志镜像落盘，stage50）
            et-bridge.mjs（表格 AI 路由）  wpp-bridge.mjs（演示 AI 路由）  pdf-bridge.mjs（PDF AI 路由）  settings-overlay.js（原生 AI 面板设置浮层）
            cowork-bridge.mjs（cowork 协议 + 写入 + DIAG1x 探针）  model-client.mjs（SSE）  history-store.mjs  ai-encryption.mjs
-           v2-crypto.mjs（/api/v2/* AES-256-CBC 透明加解密，stage47）  entitlement-stub.mjs（统一权益桩，stage42）  stage42_template\entry_cfg_687822.json（function_list 模板兜底，stage48）
-           stage46_logging_selftest.mjs  stage46_pdf_local_selftest.mjs  stage47_v2_crypto_selftest.mjs  stage49_condfmt_selftest.mjs  stage42/43/38/39/40/35/32/29/26 selftest  config.example.json（config.json 不入库）
+           v2-crypto.mjs（/api/v2/* AES-256-CBC 透明加解密，stage47）  entitlement-stub.mjs（统一权益桩，stage42）  extract-winocr.ps1（扫描件本地 OCR：Windows.Media.Ocr + 2× 预放大，stage50）  stage42_template\entry_cfg_687822.json（function_list 模板兜底，stage48）
+           stage46_logging_selftest.mjs  stage46_pdf_local_selftest.mjs  stage47_v2_crypto_selftest.mjs  stage49_condfmt_selftest.mjs  stage50_ocr_selftest.mjs  stage50_gatewaylog_selftest.mjs  stage42/43/38/39/40/35/32/29/26 selftest  config.example.json（config.json 不入库）
 hook\      start-hook.bat（start/status/stop）  wps_ai_hook.py（Frida runner：收敛自检 / 自愈 watchdog / 优雅卸载）  stage24_rewrite.js（P0/P1/P2）  stage31_network.js（主世界 shim + 白名单设置入口注入）  hook_watchdog.ps1（心跳 + 单实例）  stop-hook.ps1  status-hook.ps1  verify-after-upgrade.ps1（升级三态报告）  stage33_diag13_flow.ps1
-           stage42..49_acceptance.md / stage42..49_diag_report.md（阶段验收与诊断；v1.2.0 发布验收：stage48_acceptance.md；v1.2.1：stage49_acceptance.md）  stage49_dis.py（ketaiconditionalformat 只读静态分析）  stage49_ui.py（实机验收 Win32 驱动）
+           stage42..50_acceptance.md / stage42..50_diag_report.md（阶段验收与诊断；v1.2.0 发布验收：stage48_acceptance.md；v1.2.1：stage49_acceptance.md；v1.2.2：stage50_acceptance.md）  stage49_dis.py（ketaiconditionalformat 只读静态分析）  stage49_ui.py / stage50_ui.py（实机验收 Win32 驱动）
 mcp\       wps-ai-mcp.mjs（v0.2.0 零依赖 stdio MCP，15 工具）  stage36_mcp_selftest.mjs（全隔离端到端自测）  README.md
-release\   v1.2.1-20261223\（当前冻结快照 + MANIFEST.md）  v1.2.0-20261222\  v1.1.0-20261221\  v1.0.0-20261220\（历史快照）
+release\   v1.2.2-20261223\（当前冻结快照 + MANIFEST.md）  v1.2.1-20261223\  v1.2.0-20261222\  v1.1.0-20261221\  v1.0.0-20261220\（历史快照）
 ```
 
 ## 三、便携安装、卸载与启停
@@ -80,17 +80,21 @@ hook\start-hook.bat stop      :: 优雅卸载：逐 pid script.unload → sessio
 | Excel/PDF AI 入口仍弹「开通大会员」权益框 | `hook\wps_requests.jsonl` 有无 `/privilege_auth/v2/can_use`（`x-client-component=pdf/et`）；`hook\stage24_rewrite_*.log` 有无 `pdfShim` / `etEntShim` 与 `[ENT DIAG] fn=CheckAIPrivilegeForbid ret=...` | 有 `can_use` 记录仍弹窗 → 确认返回 `reason_code=1001`、网关未被 `DSH_ENTITLEMENT_STUB=0` 关闭且 `OPTIONS` 预检返回 204；无 `can_use` 记录且 `[ENT DIAG] ret=1` → 原生前置拦截；页面未注入 shim → 检查是否误传 `--no-shim` 以及 `V8 probe` 的 `href/pdfShim/etEntShim` |
 | 权益框疑似本桩或 shim 误放行 / 需要对照官方行为 | — | 设 `DSH_ENT_REWRITE=0`（或 runner 传 `--no-ent-rewrite`）关闭 P0 `personalaibus` 改写，或设 `DSH_ENTITLEMENT_STUB=0` 关闭网关权益桩，即可回退官方权益弹窗做对照 |
 | Excel AI 写公式 / 条件格式无响应或报 60003 | `hook\wps_requests.jsonl` 的 `/api/v2/*`；`hook\gateway_model_calls.jsonl` | 确认未被 `DSH_V2_CRYPTO=0` 关闭（默认开启透明加解密）；若 WPS 升级变更固定 Key/IV，用 `DSH_ENT_DIAG2=1` 重跑 `KAesEncrypt` 只读探针复核后更新 `gateway\v2-crypto.mjs` |
-| PDF 全文总结「服务器异常」/ 扫描件无摘要 | `hook\wps_requests.jsonl` 的 `sessions/create`、`upload_url_batch`、`PUT /local/pdf-upload/:id`、`kdocs_pdf_docsummerize` | 确认 `stage31_network.js` 含 `karticlewebcloudsummary` 白名单；扫描版纯图片 PDF 无文字流 → 暂不支持 OCR（见已知限制 8） |
-| 确认某次回复是否真正调用了本地模型 | `hook\gateway_model_calls.jsonl`、`hook\wps_requests.jsonl` | 每次 `callModel` 结束会追加 `{at, path, model, ms, ok, degraded, replyLen}`（不记 prompt/密钥/Cookie，可用 `DSH_MODEL_CALL_LOG` 覆盖）；`wps_requests.jsonl` 已记录 `/api/v2/*` 与 404 的 `/office/v5/ai/*` |
+| PDF 全文总结「服务器异常」/ 扫描件无摘要 | `hook\wps_requests.jsonl` 的 `sessions/create`、`upload_url_batch`、`PUT /local/pdf-upload/:id`、`kdocs_pdf_docsummerize`；扫描件另看 `hook\pdf_ocr.log` 的 `byOcr/textLen/pages[]/truncated/langUsed/elapsedMs` | 确认 `stage31_network.js` 含 `karticlewebcloudsummary` 白名单；扫描版纯图片 PDF / 图片上传走 `gateway\extract-winocr.ps1` 本地离线 OCR（Windows.Media.Ocr + 2× 预放大；扫描 PDF 经便携 static-python PyMuPDF 逐页栅格化，默认前 6 页 / 20s 总预算 / 12000 字符封顶）；`DSH_PDF_LOCAL_OCR=0` 可整体关闭 OCR；识别质量边界（误字率随扫描质量下降）见已知限制 8 |
+| 确认某次回复是否真正调用了本地模型 | `hook\gateway_model_calls.jsonl`、`hook\wps_requests.jsonl` | 每次 `callModel` 结束会追加 `{at, path, model, ms, ok, degraded, replyLen}`（不记 prompt/密钥/Cookie，可用 `DSH_MODEL_CALL_LOG` 覆盖）；`wps_requests.jsonl` 已记录 `/api/v2/*` 与 404 的 `/office/v5/ai/*`；网关控制台日志可用 `DSH_GATEWAY_LOG` 镜像落盘（默认 `hook\gateway.log`，stage50） |
+| 扫描件 PDF 全文总结空/想核查 OCR 是否工作 | `hook\pdf_ocr.log`（stage50 审计） | 每次本地上传追加 `{at,key,bytes,contentType,kind,textLen,byOcr,langUsed,elapsedMs,pages,truncated}`（绝不落 OCR 全文/密钥/Cookie，可用 `DSH_PDF_OCR_LOG` 覆盖）；`byOcr=false` 且 `textLen=0` → 扫描件无字或引擎缺失；`DSH_PDF_LOCAL_OCR=0` 可整体关闭 OCR；预算/页数用 `DSH_PDF_OCR_TIMEOUT_MS`（默认 20000）与 `DSH_PDF_OCR_MAX_PAGES`（默认 6）调 |
 | 想采集权益/加密/上传前置诊断数据 | — | 带 `DSH_ENT_DIAG=1` / `DSH_ENT_DIAG2=1` 启动（PowerShell：`$env:DSH_ENT_DIAG='1'; $env:DSH_ENT_DIAG2='1'; .\hook\start-hook.bat start`），输出在 `hook\stage24_rewrite_<pid>.log` 的 `[ENT DIAG]`/`[ENT DIAG2]`（含 `KAesEncrypt`/`createRequest` 只读探针）与 `[P0 ENT REWRITE]` 行 |
 
-**回退 / 诊断开关总表（v1.2.0）**
+**回退 / 诊断开关总表（v1.2.2）**
 
 | 环境变量 | 默认 | 作用 | 关闭 / 回退效果 |
 |---|---|---|---|
 | `DSH_V2_CRYPTO` | 开启（未设或 `1`） | `gateway\v2-crypto.mjs` 对 `/api/v2/*` 请求/响应做 AES-256-CBC 透明加解密（`Content-MD5`） | 设 `0` 退回明文直通（用于对照 / 排障） |
 | `DSH_ENT_REWRITE` | 开启（未设或 `1`） | `stage24_rewrite.js` P0 仅对 `kcopilotentrylite.dll` 发起的 `personalaibus` 做 `http://127.0.0.1:8788` 改写（`[P0 ENT REWRITE]`） | 设 `0`（或 runner `--no-ent-rewrite`）关闭改写 → 官方权益弹窗恢复（`hook\stage48_shots\05_rollback_ent_off.png`） |
 | `DSH_ENTITLEMENT_STUB` | 开启（未设或 `1`） | `gateway\entitlement-stub.mjs` 放行 `/privilege_auth/v2/can_use` 等权益前置接口 | 设 `0` 关闭权益桩 → 返回 404 走官方链路 |
+| `DSH_PDF_LOCAL_OCR` | 开启（未设或 `1`，win32） | `gateway\pdf-bridge.mjs` 扫描件/图片本地 OCR（`gateway\extract-winocr.ps1`，stage50） | 设 `0` 关闭 OCR → 扫描件回退 v1.2.1 降级提示 |
+| `DSH_PDF_OCR_LOG` / `DSH_PDF_OCR_TIMEOUT_MS` / `DSH_PDF_OCR_MAX_PAGES` / `DSH_PDF_OCR_PYTHON` | `hook\pdf_ocr.log` / 20000 / 6 / 自动 | OCR 审计日志与预算/页数/栅格化 Python 覆盖 | 仅调参；不改行为 |
+| `DSH_GATEWAY_LOG` | `hook\gateway.log` | 网关控制台日志镜像落盘（脱敏，stage50） | 不设即镜像到默认路径；删除文件即可重新落盘 |
 | `DSH_ENT_DIAG` / `DSH_ENT_DIAG2` | 关闭 | 只读权益 / 加密 / 请求探针（不改任何返回值），日志写 `hook\stage24_rewrite_<pid>.log` | 仅诊断用；**常态运行不要设置**（`selfcheck` 会显示 `diag`） |
 
 ## 五、已知限制
@@ -102,7 +106,7 @@ hook\start-hook.bat stop      :: 优雅卸载：逐 pid script.unload → sessio
 5. UI 自动化：多次 hide/show 后物理键盘偶发不能输入；输入框像素定位在非空文档 / 不同窗口尺寸下不稳定（stage33 实测），请用空白文档 + `stage33_diag13_flow.ps1` / `stage28_ui.ps1`。
 6. **权益前置拦截与 P0 改写（stage45/46）**：`kcopilotentrylite.dll` 发起的原生 `personalaibus` `/privilege_auth/v2/can_use` 已通过 P0 调用方限定改写放行（`DSH_ENT_REWRITE=0` 或 `--no-ent-rewrite` 可一键回退对照）；其余模块走 `[P0 ent-passthru]` 零污染。
 7. **Excel `aiapichatserver` `/api/v2/*` 与 V5 `AESGCM` 加密信道（stage47 已解决）**：已通过只读探针 `KAesEncrypt` 定位固定 32B Key / 16B IV AES-256-CBC，并在纯网关侧 `gateway\v2-crypto.mjs` 实现透明加解密（`DSH_V2_CRYPTO=0` 可关），同时修复原生 `kaichatclient.DLL` 的 SPKI RSA 公钥格式、24B UTF-8 `nonce` AESGCM IV 与单行紧凑 JSON 响应（消除 60003）。Excel「AI 写公式」已实机闭环（若未来 WPS 升级变更 Key/IV，用 `DSH_ENT_DIAG2=1` 重跑 `KAesEncrypt` 只读探针复核，把新 Key/IV 写入 `gateway\v2-crypto.mjs` 的 `V2_AES_KEY` / `V2_AES_IV` 并复跑 `gateway\stage47_v2_crypto_selftest.mjs`）。
-8. **PDF 本地文件「全文总结」（stage47 已解决）与扫描件限制**：单行紧凑 JSON 修复解锁 `sessions/create` 后，网关实现 `upload_url_batch` + `PUT /local/pdf-upload/:id` 本地上传存储（`.cache\pdf-uploads\`）与纯 JS PDF 文本提取，并接管 `kdocs_pdf_docsummerize` 流式摘要，实机已闭环；**扫描版纯图片 PDF（无嵌入文字流）暂不支持 OCR**（纯 JS 文本提取拿不到正文；需 OCR 扩展时再补）。
+8. **PDF 本地文件「全文总结」（stage47/50 已解决）与扫描件 OCR 边界**：单行紧凑 JSON 修复解锁 `sessions/create` 后，网关实现 `upload_url_batch` + `PUT /local/pdf-upload/:id` 本地上传存储（`.cache\pdf-uploads\`）与纯 JS PDF 文本提取，并接管 `kdocs_pdf_docsummerize` 流式摘要，实机已闭环；**扫描版纯图片 PDF / 图片上传现走本地离线 OCR（stage50：`gateway\extract-winocr.ps1` Windows.Media.Ocr + 2× 预放大，扫描 PDF 先便携 PyMuPDF 逐页栅格化，总预算 20s、默认前 6 页、12000 字符封顶）**；注意：合成文本图自测可见 OCR 误字噪声（字符切分/替换），低质量扫描件（倾斜/低对比/手写）误字率会显著升高，OCR 正文仅供本地模型摘要参考，不落盘任何全文。
 9. **Excel「AI 条件格式」客户端渲染（stage49 已解决）**：根因是 `ketaiconditionalformat.dll` 的 `qingqiu_codex` 响应路径（`0x2da00` → `0x2e530` → 虚执行器 `0x2d190`）**不去除 ``` 围栏、且无条件在脚本尾部追加 `Macro();` 后整体 eval**；stage48 版网关返回「围栏 + function Macro + 尾部 Macro();」构成非法 JS（`vcall ret=0`），规则从未落表。stage49 已改为返回纯 JS（`function Macro(){...}`，无围栏、无尾部调用），并把确定性回退脚本颜色修正为 BGR 语义（红底 `255` / 白字 `16777215`）。实机复验：`vcall ret=1` → COM `FormatConditions.Count=1`、`AppliesTo=$A$1:$A$10`、`Interior.Color=255`，A6:A10 标红（`hook\stage49_shots\01_et_conditional.png`）。注意：点「完成」后的「已完成标记」提示条极短（连拍未捕获），验收以 COM 规则实测为准；`ketaiconditionalformat.dll` RVA（探针/静态结论）绑定 12.1.0.30323，升级后需用 `hook\stage49_dis.py` 重新定位并以 `DSH_ENT_DIAG2=1` 复验 `vcall ret=1`。
 
 ## 六、WPS 升级后必做
@@ -124,5 +128,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File hook\verify-after-upgrade.ps
 - 所有 Hook / 注入 try/catch + 保留原调用回退；白名单外零接触。
 - 不读不传 `wps_sid` / Cookie；日志含 Cookie 只存本地 `hook\` 且脱敏（`redactUrl` / `clean`）。
 - 允许本机权益接口 Mock / 网关权益桩（授权档位模拟）：回退路径（关网关 / 卸 hook → 官方 AI）必须保留。
-- 自测一律使用隔离环境变量：`DSH_COWORK_WS_LOG` / `DSH_WPS_REQ_LOG` / `DSH_GATEWAY_CONFIG` / `DSH_HISTORY_FILE` / `DSH_HOOK_DIR` / `DSH_DIAG13_LOG`。
+- 自测一律使用隔离环境变量：`DSH_COWORK_WS_LOG` / `DSH_WPS_REQ_LOG` / `DSH_GATEWAY_CONFIG` / `DSH_HISTORY_FILE` / `DSH_HOOK_DIR` / `DSH_DIAG13_LOG` / `DSH_GATEWAY_LOG` / `DSH_PDF_OCR_LOG` / `DSH_PDF_UPLOAD_DIR`。
 - Windows PowerShell 5.1 按 ANSI 读取无 BOM 的 UTF-8 脚本会破坏行尾：`hook\*.ps1` / `.bat` 保持 **ASCII-only**（`.bat` 使用 CRLF）。

@@ -13,7 +13,9 @@
 //   - /office/v5/ai/generator/document/format & /office/v5/ai/generator/document/quote/{check, gen, query}（书签/文献引用）
 
 import { execFile } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { statSync } from "node:fs";
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -21,6 +23,46 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 const PDF_UPLOAD_DIR = process.env.DSH_PDF_UPLOAD_DIR || resolve(dirname(fileURLToPath(import.meta.url)), "..", ".cache", "pdf-uploads");
 const recentPdfUploads = [];
+
+/* stage50 (42-H1/v1.2.2)：扫描件 OCR。图片页交给 gateway\extract-winocr.ps1（Windows.Media.Ocr
+ * + 2x 预放大）；扫描版 PDF（无文字流）先用便携 static-python 的 PyMuPDF 逐页栅格化再逐页 OCR。
+ * 审计只落 hook\pdf_ocr.log（DSH_PDF_OCR_LOG 可覆盖）的字段行，绝不落 OCR 全文/Cookie/token。 */
+const OCR_SCRIPT = fileURLToPath(new URL("./extract-winocr.ps1", import.meta.url));
+const OCR_TOTAL_TIMEOUT_MS = Math.max(5000, Number(process.env.DSH_PDF_OCR_TIMEOUT_MS || 20000));
+const OCR_PER_PAGE_TIMEOUT_MS = 8000;
+const OCR_MAX_PAGES = Math.max(1, Number(process.env.DSH_PDF_OCR_MAX_PAGES || 6));
+const PDF_OCR_LOG = process.env.DSH_PDF_OCR_LOG || join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "hook", "pdf_ocr.log");
+const PY_RASTER_CODE = [
+  "import sys, os",
+  "import pymupdf",
+  "doc = pymupdf.open(sys.argv[1])",
+  "out_dir = sys.argv[2]",
+  "mat = pymupdf.Matrix(1.5, 1.5)",
+  "count = 0",
+  "for page in doc:",
+  "    pix = page.get_pixmap(matrix=mat, alpha=False)",
+  "    if pix.width > 3200 or pix.height > 3200:",
+  "        r = 3200.0 / max(pix.width, pix.height)",
+  "        pix = page.get_pixmap(matrix=pymupdf.Matrix(1.5 * r, 1.5 * r), alpha=False)",
+  "    pix.save(os.path.join(out_dir, 'page-%04d.png' % (count + 1)))",
+  "    count += 1",
+  "print(count)"
+].join("\n");
+
+function pickOcrPython() {
+  if (process.env.DSH_PDF_OCR_PYTHON) return process.env.DSH_PDF_OCR_PYTHON;
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const candidates = [
+    join(root, "runtime", "static-python", "python.exe"),
+    join(root, "runtime", "python", "python.exe")
+  ];
+  for (const c of candidates) {
+    try {
+      if (statSync(c).isFile()) return c;
+    } catch { /* try next */ }
+  }
+  return "python";
+}
 
 function recordPdfUpload(entry) {
   recentPdfUploads.unshift(entry);
@@ -37,49 +79,92 @@ function getLatestUploadedPdfText(maxAgeMs = 5 * 60 * 1000) {
   return matched.map((it) => it.text.trim()).join("\n\n").slice(0, 12000);
 }
 
-async function extractTextFromImageWinOcr(filePath) {
-  if (process.platform !== "win32" || process.env.DSH_PDF_LOCAL_OCR === "0") return "";
-  const safePath = String(filePath || "").replace(/'/g, "''");
-  if (!safePath) return "";
-  const ps = [
-    "$ErrorActionPreference='Stop'",
-    "Add-Type -AssemblyName System.Runtime.WindowsRuntime",
-    "$m=([System.WindowsRuntimeSystemExtensions].GetMethods()|Where-Object{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'})[0]",
-    "function Aw($op,$t){$x=$m.MakeGenericMethod($t).Invoke($null,@($op));$x.Wait(-1)|Out-Null;$x.Result}",
-    "[Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]|Out-Null",
-    "[Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime]|Out-Null",
-    "[Windows.Media.Ocr.OcrEngine,Windows.Media.Ocr,ContentType=WindowsRuntime]|Out-Null",
-    "[Windows.Globalization.Language,Windows.Globalization,ContentType=WindowsRuntime]|Out-Null",
-    `$sf=Aw ([Windows.Storage.StorageFile]::GetFileFromPathAsync('${safePath}')) ([Windows.Storage.StorageFile])`,
-    "$st=Aw ($sf.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])",
-    "$dc=Aw ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($st)) ([Windows.Graphics.Imaging.BitmapDecoder])",
-    "$bm=Aw ($dc.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])",
-    "$out=@{}",
-    "foreach($tag in @('zh-Hans-CN','en-US')){try{$e=[Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new($tag));if($e){$r=Aw ($e.RecognizeAsync($bm)) ([Windows.Media.Ocr.OcrResult]);$out[$tag]=$r.Text}}catch{}}",
-    "ConvertTo-Json $out -Compress"
-  ].join("; ");
+async function runWinOcrOnImage(imagePath) {
+  if (process.platform !== "win32") return { text: "", langUsed: "", error: "non-win32" };
   try {
     const { stdout } = await execFileAsync(
       "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", ps],
-      { timeout: 8000, windowsHide: true, maxBuffer: 1024 * 1024 }
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", OCR_SCRIPT, "-ImagePath", imagePath],
+      { timeout: OCR_PER_PAGE_TIMEOUT_MS, windowsHide: true, maxBuffer: 2 * 1024 * 1024 }
     );
-    const parsed = JSON.parse(String(stdout || "{}").trim() || "{}");
-    const zh = String(parsed["zh-Hans-CN"] || "").trim();
-    const en = String(parsed["en-US"] || "").trim();
-    if (!zh) return en.slice(0, 12000);
-    if (!en) return zh.slice(0, 12000);
-    const asciiWordsEn = (en.match(/[A-Za-z]{3,}/g) || []).length;
-    const cjkCharsZh = (zh.match(/[\u4e00-\u9fff]/g) || []).length;
-    const nonSpaceZh = zh.replace(/\s+/g, "").length || 1;
-    // 若英文可读词较多且中文结果中汉字占比偏低，说明页面为英文，选用 en-US 避免中文误识别
-    if (asciiWordsEn >= 6 && cjkCharsZh / nonSpaceZh < 0.35) {
-      return en.slice(0, 12000);
+    let parsed = null;
+    try { parsed = JSON.parse(String(stdout || "").trim()); } catch { /* bad output */ }
+    if (!parsed || typeof parsed.ok !== "boolean") {
+      return { text: "", langUsed: "", error: "bad-ocr-output" };
     }
-    return zh.slice(0, 12000);
-  } catch {
-    return "";
+    return { text: String(parsed.text || ""), langUsed: String(parsed.langUsed || ""), error: parsed.ok ? "" : String(parsed.error || "no-text") };
+  } catch (error) {
+    return { text: "", langUsed: "", error: String(error && error.message || "ocr-failed").slice(0, 200) };
   }
+}
+
+async function rasterPdfPagesToPngs(pdfPath) {
+  const outDir = await mkdtemp(join(tmpdir(), "dsh-pdf-ocr-"));
+  const { stdout } = await execFileAsync(
+    pickOcrPython(),
+    ["-c", PY_RASTER_CODE, pdfPath, outDir],
+    { timeout: 15000, windowsHide: true, maxBuffer: 1024 * 1024 }
+  );
+  const count = parseInt(String(stdout || "").trim(), 10) || 0;
+  return { outDir, count };
+}
+
+async function extractTextByPageWinOcr(savedPath, isPdf) {
+  const started = Date.now();
+  const pages = [];
+  const langs = [];
+  let text = "";
+  let truncated = false;
+  let rasterDir = "";
+  try {
+    if (isPdf) {
+      const raster = await rasterPdfPagesToPngs(savedPath);
+      rasterDir = raster.outDir;
+      if (!raster.count) {
+        return { text: "", pages: [], langUsed: "", elapsedMs: Date.now() - started, byOcr: false, truncated: false, error: "no-pages" };
+      }
+      const limit = Math.min(raster.count, OCR_MAX_PAGES);
+      truncated = raster.count > limit;
+      for (let i = 1; i <= limit; i++) {
+        if (Date.now() - started > OCR_TOTAL_TIMEOUT_MS) { truncated = true; break; }
+        const pagePath = join(rasterDir, `page-${String(i).padStart(4, "0")}.png`);
+        const one = await runWinOcrOnImage(pagePath);
+        if (one.text) {
+          pages.push({ page: i, chars: one.text.length });
+          if (one.langUsed) langs.push(one.langUsed);
+          text += (text ? "\n\n" : "") + one.text;
+          if (text.length >= 12000) { text = text.slice(0, 12000); break; }
+        }
+      }
+    } else {
+      const one = await runWinOcrOnImage(savedPath);
+      if (one.text) {
+        pages.push({ page: 1, chars: one.text.length });
+        if (one.langUsed) langs.push(one.langUsed);
+        text = one.text.slice(0, 12000);
+      }
+    }
+  } finally {
+    if (rasterDir) {
+      try { await rm(rasterDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  }
+  let langUsed = "";
+  if (langs.length) {
+    const freq = {};
+    for (const l of langs) freq[l] = (freq[l] || 0) + 1;
+    langUsed = Object.keys(freq).sort((a, b) => freq[b] - freq[a])[0] || "";
+  }
+  return { text, pages, langUsed, elapsedMs: Date.now() - started, byOcr: text.length > 0, truncated };
+}
+
+function appendPdfOcrLog(entry) {
+  try {
+    const dir = dirname(PDF_OCR_LOG);
+    mkdir(dir, { recursive: true })
+      .then(() => appendFile(PDF_OCR_LOG, `${JSON.stringify(entry)}\n`, "utf8"))
+      .catch(() => { /* audit log must never break uploads */ });
+  } catch { /* ignore */ }
 }
 
 function extractTextFromJsonNode(node, out) {
@@ -412,12 +497,36 @@ export async function handlePdfAi(req, res, pathname, deps) {
     let extracted = extractTextFromUploadedPayload(buf, ct);
     const head = buf.subarray(0, 8).toString("latin1");
     const isImage = ct.toLowerCase().startsWith("image/") || head.startsWith("\x89PNG") || head.startsWith("\xff\xd8\xff") || head.startsWith("GIF8");
-    if (!extracted && isImage && savedPath) {
-      extracted = await extractTextFromImageWinOcr(savedPath);
+    const isPdf = head.startsWith("%PDF-") || ct.toLowerCase().includes("pdf");
+    /* stage50：无文字流的扫描 PDF / 图片走本地 OCR（gateway\extract-winocr.ps1，2x 预放大；
+     * 扫描 PDF 先用便携 PyMuPDF 逐页栅格化，超时/页数由 DSH_PDF_OCR_TIMEOUT_MS / DSH_PDF_OCR_MAX_PAGES 控制） */
+    let ocr = { text: "", pages: [], langUsed: "", elapsedMs: 0, byOcr: false, truncated: false, error: "" };
+    const wantOcr = !extracted && savedPath && (isImage || isPdf) && process.platform === "win32" && process.env.DSH_PDF_LOCAL_OCR !== "0";
+    if (wantOcr) {
+      ocr = await extractTextByPageWinOcr(savedPath, isPdf && !isImage);
+      extracted = ocr.text;
     }
     recordPdfUpload({ key, at: Date.now(), bytes: buf.length, contentType: ct, text: extracted });
+    /* stage50 审计：只写字段（at/key/bytes/contentType/kind/textLen/langUsed/elapsedMs/pages/truncated/byOcr），
+     * 绝不写 OCR 全文、Cookie、token；DSH_PDF_OCR_LOG 可覆盖，默认 hook\pdf_ocr.log。 */
     try {
-      console.log(`[pdf-bridge] local-upload key=${key} bytes=${buf.length} ct=${ct} textLen=${extracted.length}`);
+      appendPdfOcrLog({
+        at: new Date().toISOString(),
+        key,
+        bytes: buf.length,
+        contentType: ct,
+        kind: isImage ? "image" : (isPdf ? "pdf" : "other"),
+        textLen: extracted.length,
+        byOcr: !!ocr.byOcr,
+        langUsed: ocr.langUsed || "",
+        elapsedMs: ocr.elapsedMs || 0,
+        pages: ocr.pages || [],
+        truncated: !!ocr.truncated,
+        ...(ocr.error ? { error: String(ocr.error).slice(0, 120) } : {})
+      });
+    } catch { /* audit must never break upload */ }
+    try {
+      console.log(`[pdf-bridge] local-upload key=${key} bytes=${buf.length} ct=${ct} textLen=${extracted.length} byOcr=${ocr.byOcr} langUsed=${ocr.langUsed || "-"} elapsedMs=${ocr.elapsedMs || 0}`);
     } catch { /* ignore */ }
     res.writeHead(200, {
       "content-type": "application/json; charset=utf-8",

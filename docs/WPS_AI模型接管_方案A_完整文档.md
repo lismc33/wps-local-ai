@@ -1,9 +1,9 @@
 # WPS AI 模型接管（方案 A）— 完整项目文档（优化版）
 
-> 版本：v2.3（2026-12-23 v1.2.1 同步，覆盖 stage42–49；编年原文见 `docs\archive\WPS_AI模型接管_方案A_完整文档_编年版_20261220.md`）
+> 版本：v2.4（2026-12-23 v1.2.2 同步，覆盖 stage42–50；编年原文见 `docs\archive\WPS_AI模型接管_方案A_完整文档_编年版_20261220.md`）
 > 目标宿主：WPS Office 12.1.0.30323 个人版 x64（安装目录 `D:\Users\WPS Office\12.1.0.30323`）
 > 项目目录：`D:\AI agent\WPS AI\dsh-wps-local-ai`
-> 冻结版本：`release\v1.2.1-20261223`（MANIFEST 见目录内；前序快照 `release\v1.2.0-20261222`、`release\v1.1.0-20261221`、`release\v1.0.0-20261220`）
+> 冻结版本：`release\v1.2.2-20261223`（MANIFEST 见目录内；前序快照 `release\v1.2.1-20261223`、`release\v1.2.0-20261222`、`release\v1.1.0-20261221`、`release\v1.0.0-20261220`）
 
 ---
 
@@ -16,7 +16,7 @@
 回复按 WPS 期望的流式格式注回；同时通过 **MCP**（`mcp\wps-ai-mcp.mjs`）让外部 Agent（DSH / WorkBuddy / ZCode 等）
 使用同一能力读写 WPS 文档。
 
-### 0.2 当前状态（2026-12-23 v1.2.1，覆盖 stage42–49）
+### 0.2 当前状态（2026-12-23 v1.2.2，覆盖 stage42–50）
 
 | 项 | 状态 |
 |---|---|
@@ -29,7 +29,7 @@
 | Excel / PPT / PDF 四件套接管（Step 5 / stage38~40） | ✅ `et-bridge.mjs` / `wpp-bridge.mjs`（实机闭环通过）/ `pdf-bridge.mjs` + `stage31_network.js` 增量 shim 与设置浮层挂载 |
 | 回退链路：关网关/卸 hook → 官方 AI 可用 | ✅ 多次实证（不改安装目录/hosts/证书/代理，零 `taskkill`） |
 | 权益桩 / 加密信道 / 证据日志（stage42–47） | ✅ 统一权益桩 `entitlement-stub.mjs`、P0 `personalaibus` 调用方限定改写（`DSH_ENT_REWRITE=0` 可回退）、`/api/v2/*` AES-256-CBC 透明加解密 `v2-crypto.mjs`（`DSH_V2_CRYPTO=0` 可关）、V5 AESGCM 单行紧凑 JSON、脱敏 `gateway_model_calls.jsonl`；Excel 写公式 + PDF 全文总结/划选解释实机闭环 |
-| 稳定性与已知限制 | ✅ 全程 `0xc0000409` 0 次；已知限制：① #8 复制（cowork 宿主限制，已通过右上角设置浮层「复制本次结果」按钮缓解）；② 停止生成时宿主丢弃未完成草稿（DIAG13）；③ 扫描版纯图片 PDF 暂不支持 OCR（§7.9）；④ Excel 条件格式已闭环（§7.10），「已完成标记」提示条极短、验收以 COM 为准 |
+| 稳定性与已知限制 | ✅ 全程 `0xc0000409` 0 次；已知限制：① #8 复制（cowork 宿主限制，已通过右上角设置浮层「复制本次结果」按钮缓解）；② 停止生成时宿主丢弃未完成草稿（DIAG13）；③ 扫描件 OCR 已支持（§7.11，误字率随扫描质量下降）；④ Excel 条件格式已闭环（§7.10），「已完成标记」提示条极短、验收以 COM 为准 |
 
 ### 0.3 怎么用（安装 / 卸载 / 启停）
 
@@ -636,7 +636,7 @@ gateway\.cache\ai-encryption-key.pem 本地 RSA-2048 密钥
 | `DSH_COWORK_WRITE_TOOL` | `native` | Word 写入方式（`native` / `native-stream`） | 实验模式 `native-stream` |
 | `DSH_MODEL_CALL_LOG` | `hook\gateway_model_calls.jsonl` | 模型调用脱敏证据日志路径 | 可指向临时文件隔离 |
 
-- **已知限制**：① 扫描版纯图片 PDF（无嵌入文字流）暂不支持 OCR；② WPS 升级若变更 `/api/v2/*` 固定 Key/IV，用 `DSH_ENT_DIAG=1` + `DSH_ENT_DIAG2=1` 重跑 `KAesEncrypt` 只读探针复核并更新 `gateway\v2-crypto.mjs`；③ Excel「AI 条件格式」客户端渲染未闭环（模型调用 ok=true，但 `FormatConditions.Count=0`、无「已完成标记」），待后续定位 `ketaiconditionalformat.dll` 的响应消费路径；其余已知限制同 §5.3 与 README。
+- **已知限制**：① 扫描版纯图片 PDF（无嵌入文字流）暂不支持 OCR（stage50 §7.11 已支持扫描件 OCR：`gateway\extract-winocr.ps1` 本地离线识别，历史表述按 stage48 当时状态保留）；② WPS 升级若变更 `/api/v2/*` 固定 Key/IV，用 `DSH_ENT_DIAG=1` + `DSH_ENT_DIAG2=1` 重跑 `KAesEncrypt` 只读探针复核并更新 `gateway\v2-crypto.mjs`；③ Excel「AI 条件格式」客户端渲染未闭环（模型调用 ok=true，但 `FormatConditions.Count=0`、无「已完成标记」），待后续定位 `ketaiconditionalformat.dll` 的响应消费路径；其余已知限制同 §5.3 与 README。
 
 ### 7.10 Stage 49（42-G，2026-12-23，v1.2.1）— Excel「AI 条件格式」客户端渲染闭环
 
@@ -646,8 +646,14 @@ gateway\.cache\ai-encryption-key.pem 本地 RSA-2048 密钥
 - **实机闭环证据（`hook\stage49_shots\01_et_conditional.png`、`01b_et_conditional_done.png`）**：修复后 `parse_qingqiu_codex leave out="function Macro() {...}"`（无围栏）→ `vcall_execjs leave ret=1` → `finalize_state leave ret=0` → COM `FormatConditions.Count=1`、`Type=1`、`Operator=5`、`Formula1==50`、`Interior.Color=255`、`Font.Color=16777215`、`AppliesTo=$A$1:$A$10`；A6:A10 渲染红 (230,1,1)、A1:A5 不变；模型调用 `01:18:48.683Z /api/v2/chat/completion ms=35250 ok=true replyLen=1533`；新建空白簿默认模式二次复验同样闭环（规则 1s 内落表）。「已完成标记」提示条在 0.15–1.3s 连拍中未捕获，验收以 COM 为准。
 - **回归与发布**：新增 `gateway\stage49_condfmt_selftest.mjs`（5/5：字段位置 `biz_info.qingqiu_codex.data.excel_js_res.output`、纯 JS 无围栏无尾部调用、可编译、VBA 回退、模型日志脱敏）；`package.json` v1.2.1（check 34 步）；全量自测 15/15 EXIT=0；`verify-after-upgrade` `OK=30 RETEST=0 FAIL=0 VERDICT=OK`；`DSH_ENT_REWRITE=0` 官方权益弹窗复现（`hook\stage49_shots\05_rollback_ent_off.png`）、`DSH_V2_CRYPTO=0` 网关冒烟 200；快照 `release\v1.2.1-20261223\`（99 文件）冻结，v1.2.0 快照保留。详见 `hook\stage49_acceptance.md`。
 
-- 真流式默认化（待停止语义或宿主行为变化）；
-- 透传补 `wps_sid` 采官方 WS 帧对齐字段（低优先）。
+- 后续（遗留待办）：真流式默认化（待停止语义或宿主行为变化）；透传补 `wps_sid` 采官方 WS 帧对齐字段（低优先）。
+
+### 7.11 Stage 50（42-H1/H2，2026-12-23，v1.2.2）— 扫描件本地 OCR、日志落盘与发布快照修正
+
+- **范围与定位**：v1.2.2 = 「发布快照 v1.2.2 修正 + 缺失证据补齐 + 文档对齐」；核心行为不变的唯一能力补充是扫描件 OCR（42-H1）：`gateway\extract-winocr.ps1` 独立脚本（Windows.Media.Ocr 本地离线识别 + **2× 预放大**，3200 长边钳制）+ `gateway\pdf-bridge.mjs` local-upload 分支接入（扫描 PDF 先便携 `runtime\static-python` PyMuPDF 1.5× 逐页栅格化再逐页 OCR；总预算 **20s** `DSH_PDF_OCR_TIMEOUT_MS`、默认前 **6** 页 `DSH_PDF_OCR_MAX_PAGES`、12000 字符封顶、`DSH_PDF_LOCAL_OCR=0` 一键回退 v1.2.1 行为）；OCR 正文进入 `getLatestUploadedPdfText()` 驱动 `kdocs_pdf_docsummerize`「全文总结」。真机修正：PS 5.1 投影 `OcrEngine.RecognitionLanguage` 为 null → 改用 `AvailableRecognizerLanguages`（本机 `en-US,zh-Hans-CN`）+ 显式探针按 tag 去重，逐引擎取最长文本；`GetSoftwareBitmapAsync` 用 5 参重载（`ExifOrientationMode`/`ColorManagementMode`）。
+- **日志落盘（42-H2 A/B，均已完成）**：A) `gateway\server.mjs` 支持 `DSH_GATEWAY_LOG`（默认 `hook\gateway.log`）：`console.log/error` 镜像为 `[ISO时间]` 前缀文本行（轻量脱敏 `api_key|token|cookie|authorization|wps_sid=***`），stdout 行为不变；B) OCR 审计日志 `hook\pdf_ocr.log`（`DSH_PDF_OCR_LOG` 可覆盖）：每次本地上传追加 `{at,key,bytes,contentType,kind,textLen,byOcr,langUsed,elapsedMs,pages[],truncated}`，**绝不落 OCR 全文/密钥/Cookie**。两者均不破坏既有 stdout/自测隔离（`DSH_GATEWAY_LOG`/`DSH_PDF_OCR_LOG` 指向临时文件）。
+- **证据（`gateway\stage50_ocr_selftest.mjs` 5/5 + `gateway\stage50_gatewaylog_selftest.mjs` PASS）**：直跑 `extract-winocr.ps1`（ok/langUsed/chars 契约）→ 图片上传 OCR（textLen=146，2.4s）→ 扫描 PDF 逐页 OCR（textLen=147，pages=[{page:1,chars:147}]，3.6s，PyMuPDF 无文字层夹具）→ OCR 正文进入本地模型 prompt（断言夹具标记词命中）→ `pdf_ocr.log` 字段齐全且无 OCR 全文/`sk-`/Cookie；网关日志镜像断言「有 listening 行 + ISO 前缀 + 无 apiKey + stdout 不变」。06_whatsnew 弹窗实测：冷启动/主页不自动弹出，入口在主页右上 ⚙ 菜单「**新功能介绍**」，Win32 驱动打开「WPS Office 新变化」版本更新日志页留档 `hook\stage50_shots\06_whatsnew.png`（全屏 146597 字节）。
+- **发布**：`package.json` 1.2.2（check **36 步**，新增两个 stage50 自测）；`hook\verify-after-upgrade.ps1` 新增 `ep.upload_url_batch` 与 `gw.ocr-script` 两项（30 → **32**）；全量自测 15/15 EXIT=0；`verify-after-upgrade` `OK=32 RETEST=0 FAIL=0 VERDICT=OK`；`scripts\stage37_install_selftest.ps1` 3/3（WPS 进程集合稳定后复跑 PASS）；快照 `release\v1.2.2-20261223\` 冻结（含 MANIFEST 逐文件 SHA256 与禁止文件计数=0）；v1.2.1 及更早快照原样保留。详见 `hook\stage50_acceptance.md`、`hook\stage50_diag_report.md`。
 
 ---
 
@@ -689,11 +695,12 @@ dsh-wps-local-ai\
 ├─ README.md                    一页说明（能力/启停/排查/限制）
 ├─ install.bat                  便携一键安装/卸载入口（严格 ASCII-only，转发至 scripts\setup-portable.ps1）
 ├─ scripts\                     setup-portable.ps1（安装/降级/卸载核心）  autostart-launcher.ps1（用户级 Startup 静默启动器）  stage37_install_selftest.ps1（PATH 隔离 3 场景验收）  install/uninstall-wps-addins.ps1
-├─ gateway\                     本地网关（server.mjs 主入口；et-bridge.mjs 表格 AI 路由；wpp-bridge.mjs 演示 AI 路由；pdf-bridge.mjs PDF AI 路由；v2-crypto.mjs /api/v2/* AES-256-CBC 加解密；settings-overlay.js；cowork-bridge.mjs；history-store.mjs；ai-encryption.mjs；model-client.mjs；docx-writer.mjs；cowork-passthrough.mjs；helper-client.mjs；config.json）
+├─ gateway\                     本地网关（server.mjs 主入口，DSH_GATEWAY_LOG 日志镜像；et-bridge.mjs 表格 AI 路由；wpp-bridge.mjs 演示 AI 路由；pdf-bridge.mjs PDF AI 路由 + 扫描件 OCR 接入；extract-winocr.ps1 本地 OCR；v2-crypto.mjs /api/v2/* AES-256-CBC 加解密；settings-overlay.js；cowork-bridge.mjs；history-store.mjs；ai-encryption.mjs；model-client.mjs；docx-writer.mjs；cowork-passthrough.mjs；helper-client.mjs；config.json）
 ├─ mcp\                         wps-ai-mcp.mjs（v0.2.0，15 工具）+ stage36_mcp_selftest.mjs + README.md
 ├─ addins\wps|et|wpp|shared\    加载项（旧 DSH AI 侧边栏方案；默认不注册，仅 --with-addins 启用）
 ├─ hook\                        全部 hook/探针/自动化脚本 + stage24..40 验收 + selfcheck/watchdog 文件
-├─ release\v1.2.1-20261223\     v1.2.1 冻结快照（docs/gateway/hook/mcp/scripts + MANIFEST.md，当前发布）
+├─ release\v1.2.2-20261223\     v1.2.2 冻结快照（docs/gateway/hook/mcp/scripts + MANIFEST.md，当前发布）
+├─ release\v1.2.1-20261223\     v1.2.1 历史快照 + MANIFEST.md
 ├─ release\v1.2.0-20261222\     v1.2.0 历史快照 + MANIFEST.md
 ├─ release\v1.1.0-20261221\     v1.1.0 历史快照 + MANIFEST.md
 ├─ release\v1.0.0-20261220\     v1.0.0 历史快照（35 文件 + MANIFEST.md）
