@@ -3,6 +3,47 @@
 **换脑不换脸**：保留 WPS 12.1.0.30323 原生 AI 界面（Word 帮我写 / 历史会话 / Excel 表格 AI / PPT 演示 AI / PDF AI），把背后的模型调用替换为本机 OpenAI 兼容 API，并在原生面板内置 `⚙ 本地模型` 设置浮层（热重载）；同一能力通过独立 MCP v0.2.0 暴露给 DSH / WorkBuddy / ZCode，并提供无环境便携一键安装与卸载。
 完整设计文档：`docs\WPS_AI模型接管_方案A_完整文档.md`；各阶段验收：`hook\stageNN_*acceptance.md`（v1.1.0 收官验收：`hook\stage41_release_v1.1.0_acceptance.md`；stage42 权益桩：`hook\stage42_acceptance.md`；stage43：`hook\stage43_acceptance.md`；stage44：`hook\stage44_acceptance.md`；stage45：`hook\stage45_acceptance.md`；stage46：`hook\stage46_acceptance.md`；stage47：`hook\stage47_acceptance.md`；stage48（v1.2.0 发布验收）：`hook\stage48_acceptance.md`；stage49（v1.2.1 条件格式闭环）：`hook\stage49_acceptance.md`；stage50–52（v1.2.2/v1.2.3 扫描件 OCR 与原生 UI 定位）：`hook\stage50_acceptance.md` §九/§十；stage53（v1.2.4 扫描件 ext/file 本地上传协议实机闭环）：`hook\stage53_acceptance.md`；**stage54（v1.2.5 收尾清理）：`hook\stage53_acceptance.md` §九**）；冻结快照：`release\v1.2.5-20261224\MANIFEST.md`（历史：`release\v1.2.4-20261224\`、`release\v1.2.3-20261224\`、`release\v1.2.2-20261223\`、`release\v1.2.1-20261223\`、`release\v1.2.0-20261222\`、`release\v1.1.0-20261221\`、`release\v1.0.0-20261220\`）。
 
+
+## 🚀 快速开始
+
+<details>
+<summary><b>方式一：原生 WPS AI 界面（换脑不换脸）—— 点击展开</b></summary>
+
+1. <code>install.bat</code> 一键便携安装（可选创建用户级 Startup 快捷方式 <code>WPS-Local-AI.lnk</code>；缺 Python/Frida 自动降级 Gateway+MCP 模式）
+2. 打开 WPS 原生 AI 面板（Word「帮我写」/ Excel「AI 写公式」「AI 条件格式」/ PPT 演示 AI / PDF「全文总结」「划选解释」）
+3. 右上角 <code>⚙ 本地模型</code> 浮层 → 填 OpenAI 兼容 Base URL / API Key / 模型名 → 保存即生效（热重载，无需重启）
+
+> 支持的 WPS 版本：**WPS Office 12.1.0.30323 个人版 x64**（实机验收基线；升级后运行 <code>hook/verify-after-upgrade.ps1</code>，健康基线 OK=32/RETEST=0/FAIL=0）
+
+</details>
+
+<details>
+<summary><b>方式二：MCP Server（供 DSH / WorkBuddy / ZCode / Claude Desktop / Cursor 等外部 Agent 调用）—— 点击展开</b></summary>
+
+零 npm 依赖的 stdio JSON-RPC 2.0 MCP Server（<code>mcp/wps-ai-mcp.mjs</code>，v0.2.0，共 <b>15 个工具</b>）：
+
+- 配置/模型/状态（5）：<code>wps_ai_status</code>、<code>wps_ai_settings</code>、<code>wps_ai_models</code>、<code>wps_doc_status</code>、<code>wps_ai_chat</code>
+- AI 对话与灵犀通道（4）：<code>api_chat</code>、<code>wps_ai_chat</code>、<code>lingxi_chat</code>、<code>lingxi_models</code> / <code>lingxi_balance</code>
+- 文档操作（7，封装 OfficeHelper）：<code>wps_doc_read</code>、<code>wps_doc_write</code>、<code>wps_sheet_ops</code>、<code>wps_ppt_ops</code>、<code>wps_doc_export_pdf</code>、<code>wps_doc_command</code> 等
+
+注册配置示例（任意支持 MCP 的 Agent）：
+
+```json
+{
+  "mcpServers": {
+    "wps-ai": {
+      "command": "node",
+      "args": ["<项目目录>/mcp/wps-ai-mcp.mjs"],
+      "env": { "WPS_AI_GATEWAY": "http://127.0.0.1:8788" }
+    }
+  }
+}
+```
+
+两种方式共用同一网关 <code>127.0.0.1:8788</code> 与同一 <code>modelProfiles.api</code> 模型配置：面板聊天与 Agent 调用走同一个本地模型。
+
+</details>
+
 ## 一、能力边界（v1.2.5 现状：四件套 Word / Excel / PPT / PDF 全部 ✅ + 扫描件 OCR（stage53 起 ext/file 本地上传协议实机闭环）；核心验收见各 stage 验收）
 
 | 能力 | 状态 | 说明 |
