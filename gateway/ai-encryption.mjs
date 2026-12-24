@@ -63,10 +63,23 @@ async function ensureKeys() {
   return keyPair;
 }
 
-/** 官方格式：base64(PEM PKCS#1 "-----BEGIN RSA PUBLIC KEY-----")，LF 换行。 */
-export async function getEncryptionInfo() {
+/** 官方格式：
+ * - 原生 kaichatclient.DLL（User-Agent === "Mozilla/5.0"，经 ksolite!KRsaEncrypt::rsaEncrypt / CryptoPP::RSAFunction::Load）：
+ *   要求 X.509 SPKI DER（MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A...）包裹在 "-----BEGIN RSA PUBLIC KEY-----" 头尾中（与官方服务器实测完全一致）。
+ * - WebView JSEncrypt 与 Node/OpenSSL 标准客户端：使用标准 PKCS#1 "-----BEGIN RSA PUBLIC KEY-----"。 */
+export async function getEncryptionInfo(req = null) {
   const { publicKey } = await ensureKeys();
-  const pem = publicKey.export({ type: "pkcs1", format: "pem" }).replace(/\r\n/g, "\n");
+  const ua = String(req?.headers?.["user-agent"] || "").trim();
+  const isNativeQt = ua === "Mozilla/5.0";
+  let pem;
+  if (isNativeQt) {
+    const spkiPem = publicKey.export({ type: "spki", format: "pem" }).replace(/\r\n/g, "\n");
+    pem = spkiPem
+      .replace("-----BEGIN PUBLIC KEY-----", "-----BEGIN RSA PUBLIC KEY-----")
+      .replace("-----END PUBLIC KEY-----", "-----END RSA PUBLIC KEY-----");
+  } else {
+    pem = publicKey.export({ type: "pkcs1", format: "pem" }).replace(/\r\n/g, "\n");
+  }
   return {
     algorithm: "RSA",
     public_key: Buffer.from(pem, "utf8").toString("base64"),
@@ -93,8 +106,8 @@ function rsaDecrypt(paramB64) {
   return null;
 }
 
-/** 从 RSA 解出的参数文本里取 key / iv / tag（兼容 JS 的 {private_key:btoa(key), iv} 与常见变体）。 */
-function parseParams(text) {
+/** 从 RSA 解出的参数文本里取 key / iv / tag（兼容 JS 的 {private_key:btoa(key), iv} 与原生 AESGCM {private_key, nonce}）。 */
+function parseParams(text, alg = "") {
   let obj = null;
   try { obj = JSON.parse(text); } catch { obj = null; }
   if (obj && typeof obj === "object") {
@@ -102,22 +115,34 @@ function parseParams(text) {
     const iv = obj.iv ?? obj.nonce ?? "";
     const out = {};
     if (typeof pk === "string" && pk) {
-      try { out.key = Buffer.from(pk, "base64").toString("utf8"); } catch { out.key = pk; }
-      if (!out.key) out.key = pk;
+      const b64Key = Buffer.from(pk, "base64");
+      const rawKey = Buffer.from(pk, "utf8");
+      if (b64Key.length === 32 || b64Key.length === 16 || b64Key.length === 24) out.key = b64Key;
+      else if (rawKey.length === 32 || rawKey.length === 16 || rawKey.length === 24) out.key = rawKey;
+      else out.key = b64Key.length ? b64Key : rawKey;
     }
     if (typeof iv === "string" && iv) {
       const rawUtf8 = Buffer.from(iv, "utf8");
       const b64 = Buffer.from(iv, "base64");
-      if (b64.length === 16) out.iv = b64;
-      else if (rawUtf8.length === 16) out.iv = rawUtf8;
-      else if (b64.length >= 12) out.iv = b64;
-      else out.iv = rawUtf8;
+      if (alg === "AESGCM") {
+        // kaichatclient.DLL（CryptoPP GCM）把 JSON 中的 nonce 字符串原文（24 字节 base64 ASCII）直接作为 GCM IV
+        out.iv = rawUtf8;
+        out.ivCandidates = [rawUtf8];
+        if (b64.length >= 12 && !b64.equals(rawUtf8)) out.ivCandidates.push(b64);
+        if (rawUtf8.length > 12) out.ivCandidates.push(rawUtf8.subarray(0, 12));
+        if (b64.length > 12) out.ivCandidates.push(b64.subarray(0, 12));
+      } else {
+        if (rawUtf8.length === 16) out.iv = rawUtf8;
+        else if (b64.length === 16) out.iv = b64;
+        else if (b64.length >= 12) out.iv = b64;
+        else out.iv = rawUtf8;
+      }
     }
     if (typeof obj.tag === "string" && obj.tag) out.tag = Buffer.from(obj.tag, "base64");
     return out.key && out.iv ? out : null;
   }
   const s = String(text || "");
-  if (s.length >= 48) return { key: s.slice(0, 32), iv: Buffer.from(s.slice(32, 48), "utf8") };
+  if (s.length >= 48) return { key: Buffer.from(s.slice(0, 32), "utf8"), iv: Buffer.from(s.slice(32, 48), "utf8") };
   return null;
 }
 
@@ -132,41 +157,62 @@ export async function decryptRequest(req, bodyText) {
   await ensureKeys();
   const rsa = rsaDecrypt(h["x-encryption-param"]);
   if (!rsa) return { body: null, ctx: null, error: "rsa decrypt failed" };
-  const params = parseParams(rsa.text);
+  const params = parseParams(rsa.text, alg);
   if (!params) return { body: null, ctx: null, error: "params parse failed" };
-  const data = Buffer.from(String(bodyText || "").trim(), "base64");
+  const keyBuf = Buffer.isBuffer(params.key) ? params.key : Buffer.from(params.key, "utf8");
+  const trimmedBody = String(bodyText || "").trim();
+  if (!trimmedBody) {
+    return { body: {}, ctx: { algorithm: alg, key: keyBuf, iv: params.iv, rsa: rsa.name }, raw: "" };
+  }
+  const data = Buffer.from(trimmedBody, "base64");
   let plain;
+  let matchedIv = params.iv;
   try {
     if (alg === "AESCBC") {
-      const d = createDecipheriv("aes-256-cbc", Buffer.from(params.key, "utf8"), params.iv);
+      const cipherAlg = keyBuf.length === 16 ? "aes-128-cbc" : keyBuf.length === 24 ? "aes-192-cbc" : "aes-256-cbc";
+      const d = createDecipheriv(cipherAlg, keyBuf, params.iv);
       plain = Buffer.concat([d.update(data), d.final()]);
     } else {
-      const iv = params.iv.length >= 12 ? params.iv.subarray(0, 12) : params.iv;
       const tag = params.tag || data.subarray(data.length - 16);
       const ct = params.tag ? data : data.subarray(0, data.length - 16);
-      const d = createDecipheriv("aes-256-gcm", Buffer.from(params.key, "utf8"), iv);
-      d.setAuthTag(tag);
-      plain = Buffer.concat([d.update(ct), d.final()]);
+      const cipherAlg = keyBuf.length === 16 ? "aes-128-gcm" : keyBuf.length === 24 ? "aes-192-gcm" : "aes-256-gcm";
+      const ivList = params.ivCandidates && params.ivCandidates.length ? params.ivCandidates : [params.iv];
+      let lastErr = null;
+      for (const iv of ivList) {
+        try {
+          const d = createDecipheriv(cipherAlg, keyBuf, iv);
+          d.setAuthTag(tag);
+          plain = Buffer.concat([d.update(ct), d.final()]);
+          matchedIv = iv;
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      if (lastErr) throw lastErr;
     }
   } catch (e) {
     return { body: null, ctx: null, error: `${alg} decrypt failed: ${e && e.message}` };
   }
   let body = null;
   try { body = JSON.parse(plain.toString("utf8")); } catch { body = null; }
-  return { body, ctx: { algorithm: alg, key: params.key, iv: params.iv, rsa: rsa.name }, raw: plain.toString("utf8") };
+  return { body, ctx: { algorithm: alg, key: keyBuf, iv: matchedIv, rsa: rsa.name }, raw: plain.toString("utf8") };
 }
 
 /** 把响应正文按请求的加密上下文加密；未知算法返回 null → 调用方发明文。 */
 export function encryptResponse(text, ctx) {
   if (!ctx) return null;
   try {
+    const keyBuf = Buffer.isBuffer(ctx.key) ? ctx.key : Buffer.from(ctx.key, "utf8");
     if (ctx.algorithm === "AESCBC") {
-      const c = createCipheriv("aes-256-cbc", Buffer.from(ctx.key, "utf8"), ctx.iv);
+      const cipherAlg = keyBuf.length === 16 ? "aes-128-cbc" : keyBuf.length === 24 ? "aes-192-cbc" : "aes-256-cbc";
+      const c = createCipheriv(cipherAlg, keyBuf, ctx.iv);
       return Buffer.concat([c.update(String(text), "utf8"), c.final()]).toString("base64");
     }
     if (ctx.algorithm === "AESGCM") {
-      const iv = ctx.iv.length >= 12 ? ctx.iv.subarray(0, 12) : ctx.iv;
-      const c = createCipheriv("aes-256-gcm", Buffer.from(ctx.key, "utf8"), iv);
+      const cipherAlg = keyBuf.length === 16 ? "aes-128-gcm" : keyBuf.length === 24 ? "aes-192-gcm" : "aes-256-gcm";
+      const c = createCipheriv(cipherAlg, keyBuf, ctx.iv);
       const enc = Buffer.concat([c.update(String(text), "utf8"), c.final()]);
       return Buffer.concat([enc, c.getAuthTag()]).toString("base64");
     }

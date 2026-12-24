@@ -32,8 +32,8 @@ if ($gatewayProc.Count -gt 0) {
   Write-Status "gateway processes: 0"
 }
 
-# ---- resident hook + watchdog heartbeat + WPS gating standby (stage34) ----
-$wpsProc = @(Get-Process wps -ErrorAction SilentlyContinue)
+# ---- resident hook + watchdog heartbeat + WPS gating standby (stage34/44) ----
+$wpsProc = @(Get-Process -Name 'wps','et','wpspdf','wpp' -ErrorAction SilentlyContinue)
 $aliveWps = @($wpsProc | ForEach-Object { $_.Id })
 
 $hbPath = Join-Path $HookDir 'hook_watchdog.heartbeat'
@@ -78,7 +78,7 @@ Write-Status ("hook processes: " + $hookProc.Count +
   $(if ($hookProc.Count) { " pids=" + (($hookProc | ForEach-Object { $_.ProcessId }) -join ',') } else { "" }))
 if ($hookProc.Count -eq 0) {
   if ($standby) {
-    Write-Status "standby: mode=idle-no-wps (no wps.exe running; runner intentionally paused, gateway stays UP for MCP)"
+    Write-Status "standby: mode=idle-no-wps (no WPS process wps/et/wpspdf/wpp running; runner intentionally paused, gateway stays UP for MCP)"
   } else {
     Write-Warn "hook processes: 0 - stage24 hook is NOT running; new AI webviews will resolve to the OFFICIAL cloud. Run start-hook.bat start (or wait for the watchdog)."
   }
@@ -156,14 +156,15 @@ if (Test-Path -LiteralPath $selfcheckPath) {
 }
 if ($null -eq $sc) {
   if ($standby) {
-    Write-Status "selfcheck: standby (no wps.exe running yet)"
+    Write-Status "selfcheck: standby (no WPS process wps/et/wpspdf/wpp running yet)"
   } else {
     Write-Warn "selfcheck: missing (runner has not completed startup self-check; hook points unverified)"
   }
 } else {
   $hookItems = @()
   foreach ($prop in $sc.hooks.PSObject.Properties) { $hookItems += [pscustomobject]@{ Name = $prop.Name; Value = $prop.Value } }
-  $bad = @($hookItems | Where-Object { "$($_.Value)" -ne 'True' -and "$($_.Value)" -ne 'n/a' })
+  # stage42: 'diag' (read-only entitlement probes attached) and 'off' (diag disabled) are valid states, never failures.
+  $bad = @($hookItems | Where-Object { "$($_.Value)" -ne 'True' -and "$($_.Value)" -ne 'n/a' -and "$($_.Value)" -ne 'diag' -and "$($_.Value)" -ne 'off' })
   $good = @($hookItems | Where-Object { $_.Value -eq $true })
   Write-Status ("selfcheck: {0} hook points OK, {1} not hit (pid={2}, at={3}, shim={4}, stalePids={5})" -f $good.Count, $bad.Count, ($sc.pids -join ','), $sc.at, $sc.shimEnabled, ($sc.stalePids -join ','))
   foreach ($b in $bad) { Write-Warn ("selfcheck: hook point NOT hit -> {0} = {1}  (WPS upgrade / layout change? re-run probes; AI falls back to official cloud)" -f $b.Name, $b.Value) }
@@ -176,7 +177,7 @@ if ($null -eq $sc) {
   $notAttached = @($scPids | Where-Object { $aliveWps -contains $_ -and $attachedPids -notcontains $_ })
   $missingFromSc = @($attachedPids | Where-Object { $scPids -notcontains $_ })
   if ($standby) {
-    Write-Status "consistency: standby (no wps.exe running; will converge on next WPS launch)"
+    Write-Status "consistency: standby (no WPS process wps/et/wpspdf/wpp running; will converge on next WPS launch)"
   } else {
     if ($deadInSc.Count -gt 0) { Write-Warn ("consistency: selfcheck.pids has dead pid(s) {0} - runner self-check is stale (restart runner via start-hook.bat start)" -f ($deadInSc -join ',')) }
     if ($notAttached.Count -gt 0) { Write-Warn ("consistency: selfcheck pid(s) {0} are alive but have no attach log - inconsistent hook state" -f ($notAttached -join ',')) }

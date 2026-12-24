@@ -6,16 +6,22 @@
 //   - /office/v5/ai/et/etagent/api/v1/* & /office/v5/ai/et/etabtesting/api/v1/*
 //   - /office/v5/ai/ingress/privilege/{auth, privilege_query, use_ai_privilege}
 
+import { gunzipSync } from "node:zlib";
+import { computeContentMd5, decodeV2Request, encryptV2Payload } from "./v2-crypto.mjs";
+
 const TABLE_CACHE = new Map();
 const MAX_TABLE_CACHE = 50;
 const TABLE_CACHE_TTL_MS = 30 * 60 * 1000;
+
+const V2_ASYNC_TASKS = new Map();
 
 export function isEtAiPath(pathname) {
   return (
     pathname.startsWith("/office/v5/ai/sheetpilot") ||
     pathname.startsWith("/office/v5/ai/et/etagent/") ||
     pathname.startsWith("/office/v5/ai/et/etabtesting/") ||
-    pathname.startsWith("/office/v5/ai/ingress/privilege/")
+    pathname.startsWith("/office/v5/ai/ingress/privilege/") ||
+    pathname.startsWith("/api/v2/")
   );
 }
 
@@ -28,6 +34,23 @@ function pruneTableCache() {
     const oldest = TABLE_CACHE.keys().next().value;
     if (oldest !== undefined) TABLE_CACHE.delete(oldest);
     else break;
+  }
+}
+
+// stage48: validate conditional-formatting macro output before returning it to the WPS client.
+// The local model occasionally answers with VBA (Sub ... End Sub) or prose that still contains
+// "FormatConditions.Add"; wrapping that in "function Macro() { ... }" yields invalid JS and the
+// client silently skips the formatting. Compile-only check (never executed); invalid => deterministic fallback.
+function isValidCondFmtJs(code) {
+  const s = String(code || "").trim();
+  if (!s || !/FormatConditions\.Add/i.test(s)) return false;
+  if (/\b(End Sub|End With|End If|End Function|Dim\s+[A-Za-z_]|Set\s+[A-Za-z_]+\s*=|ActiveWorkbook|vbCrLf|xlExpression)\b/i.test(s)) return false;
+  try {
+    // eslint-disable-next-line no-new-func
+    new Function(s);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -151,20 +174,45 @@ export async function handleEtAi(req, res, pathname, deps) {
   let body = {};
   let encCtx = null;
 
-  if (req.headers["x-encryption-algorithm"]) {
-    try {
-      const dec = await deps.decryptRequest(req, rawText);
-      if (dec?.body) {
-        body = dec.body;
-        encCtx = dec.ctx;
-      }
-    } catch { /* fallback to plaintext below */ }
-  }
-  if (!encCtx && rawText) {
-    try { body = JSON.parse(rawText); } catch { body = {}; }
+  let v2Encrypted = false;
+  if (pathname.startsWith("/api/v2/") && !req.headers["x-encryption-algorithm"]) {
+    const v2Dec = decodeV2Request(rawText);
+    v2Encrypted = v2Dec.encrypted;
+    body = v2Dec.body || {};
+  } else {
+    if (req.headers["x-encryption-algorithm"]) {
+      try {
+        const dec = await deps.decryptRequest(req, rawText);
+        if (dec?.body) {
+          body = dec.body;
+          encCtx = dec.ctx;
+        }
+      } catch { /* fallback to plaintext below */ }
+    }
+    if (!encCtx && rawText) {
+      try { body = JSON.parse(rawText); } catch { body = {}; }
+    }
   }
 
   const finishJson = (payload, status = 200) => {
+    if (encCtx?.algorithm === "AESGCM") {
+      // Native kaichatclient.DLL (AESGCM) parses single-line outer JSON and AES-GCM decrypts JSON["data"]
+      const inner = JSON.stringify(payload?.data ?? {});
+      const encData = deps.encryptResponse(inner, encCtx);
+      if (encData) {
+        const out = JSON.stringify({
+          code: payload?.code ?? 0,
+          result: payload?.result || "ok",
+          msg: payload?.msg ?? "",
+          data: encData
+        });
+        res.writeHead(status, {
+          "content-type": "application/json; charset=utf-8",
+          "access-control-allow-origin": "*"
+        });
+        return res.end(out);
+      }
+    }
     const text = JSON.stringify(payload, null, 2);
     const enc = encCtx ? deps.encryptResponse(text, encCtx) : null;
     if (!enc) return deps.sendJson(res, status, payload);
@@ -175,7 +223,401 @@ export async function handleEtAi(req, res, pathname, deps) {
     return res.end(enc);
   };
 
-  const sessionId = String(body?.session_info?.session_id || body?.session_id || `et-${Date.now()}`);
+  const sessionId = String(body?.chat_sess_id || body?.session_info?.session_id || body?.session_id || `et-${Date.now()}`);
+
+  /* ---------- 0. 原生 aiapichatserver /api/v2/* 兼容路由（stage46/47：ketaiformula / kaichatclient） ---------- */
+  if (pathname.startsWith("/api/v2/")) {
+    const sendV2Envelope = (payload, status = 200) => {
+      const text = JSON.stringify(payload);
+      res.writeHead(status, {
+        "content-type": "application/json; charset=utf-8",
+        "content-md5": computeContentMd5(text),
+        "access-control-allow-origin": "*"
+      });
+      return res.end(text);
+    };
+    const v2Ok = (data = {}, extraTop = {}) => {
+      if (v2Encrypted) {
+        const encData = encryptV2Payload(data);
+        return sendV2Envelope({ code: 0, result: "ok", msg: "", ...extraTop, data: encData });
+      }
+      return finishJson({ code: 0, result: "ok", msg: "", ...extraTop, data });
+    };
+
+    if (pathname === "/api/v2/session/create") {
+      const sid = `v2-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      return v2Ok({ chat_sess_id: sid, session_id: sid, id: sid }, { chat_sess_id: sid, session_id: sid });
+    }
+    if (pathname === "/api/v2/session/close") {
+      return v2Ok({});
+    }
+    if (pathname === "/api/v2/session/list") {
+      return v2Ok({ list: [], items: [], total: 0 });
+    }
+    if (pathname === "/api/v2/session/message/list" || pathname === "/api/v2/session/message/history") {
+      return v2Ok({ list: [], items: [], msg_list: [], total: 0 });
+    }
+    if (pathname === "/api/v2/session/message/delete" || pathname === "/api/v2/session/message/feedback") {
+      return v2Ok({});
+    }
+    if (pathname === "/api/v2/chatet/detect_clarify") {
+      return v2Ok({
+        clarify_code: "QUESTION_RIGHT",
+        clarify_analysis: "",
+        clarify_recommends: []
+      });
+    }
+    if (pathname === "/api/v2/chatet/datamining/async/result") {
+      const taskId = String(body?.task_id || body?.req_id || body?.id || "");
+      const cached = taskId ? V2_ASYNC_TASKS.get(taskId) : null;
+      if (cached) {
+        return v2Ok({ status: "done", finished: true, ...cached });
+      }
+      return v2Ok({ status: "done", finished: true, formula_res: "", explain: "" });
+    }
+
+    if (pathname === "/api/v2/chatet/data_structured") {
+      let rawTables = body?.biz_body?.biz_params?.tables || body?.tables || body?.table || "";
+      if (typeof rawTables === "string" && rawTables && body?.biz_body?.biz_params?.table_encoding === "gzip") {
+        try {
+          rawTables = gunzipSync(Buffer.from(rawTables, "base64")).toString("utf8");
+        } catch { /* keep raw */ }
+      }
+      if (rawTables) saveTableContext(sessionId, { table_struct: rawTables });
+      const tablesKey = `tk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      return v2Ok({
+        chat_sess_id: sessionId,
+        session_id: sessionId,
+        msg_finished: true,
+        biz_body: {
+          biz_info: {
+            code: 0,
+            code_msg: "",
+            tables: rawTables || "",
+            tables_key: tablesKey,
+            formula_session_id: sessionId
+          }
+        }
+      });
+    }
+
+    if (
+      pathname === "/api/v2/chat/completion" ||
+      pathname === "/api/v2/chatet/datamining" ||
+      pathname === "/api/v2/chatet/datamining/async/create"
+    ) {
+      // 1) 意图识别（wps_et_intent_intentrecognize / intention: true）直接放行 RANGE_FORMULAS
+      const intentionCode = String(body?.biz_body?.billing_data?.intention_code || body?.intention_code || "");
+      const bizSymbol = String(body?.biz_body?.biz_symbol || "");
+      const secScene = String(body?.biz_body?.sec_text?.scene || "");
+      if (body?.intention === true || intentionCode === "wps_et_intent_intentrecognize") {
+        const entrance = String(body?.biz_body?.intention_params?.function_entrance || "");
+        const intentPrompt = String(body?.msg_body?.message?.content || "");
+        const isCondFmt =
+          entrance.includes("format") ||
+          body?.biz_body?.mode === "preview" ||
+          /条件格式|标红|标黄|标绿|标蓝|高亮|背景色|填充色|字体颜色|变红|加粗/i.test(intentPrompt);
+        const fnCode = isCondFmt ? "FORMATCONDITION" : "RANGE_FORMULAS";
+        const innerMsg = {
+          role: "assistant",
+          content_type: "text",
+          content: JSON.stringify({
+            function_code: fnCode,
+            subtasks: [{ ID: fnCode, id: fnCode, function_code: fnCode }]
+          })
+        };
+        return v2Ok({
+          chat_sess_id: sessionId,
+          session_id: sessionId,
+          msg_id: `v2-intent-${Date.now()}`,
+          msg_finished: true,
+          function_code: fnCode,
+          subtasks: [{ ID: fnCode, id: fnCode, function_code: fnCode }],
+          message: innerMsg,
+          msg_body: {
+            message: innerMsg
+          },
+          biz_body: {
+            function_code: fnCode,
+            biz_info: {
+              code: 0,
+              code_msg: "",
+              function_code: fnCode,
+              subtasks: [{ ID: fnCode, id: fnCode, function_code: fnCode }]
+            }
+          },
+          data: JSON.stringify({
+            function_code: fnCode,
+            message: innerMsg,
+            msg_body: { message: innerMsg }
+          })
+        });
+      }
+      // 2) 推荐提问（et_formula_recommend / et_explain_recommend）
+      if (bizSymbol === "et_formula_recommend" || secScene === "et_explain_recommend") {
+        return v2Ok({
+          chat_sess_id: sessionId,
+          session_id: sessionId,
+          msg_finished: true,
+          biz_body: {
+            biz_info: {
+              code: 0,
+              code_msg: "",
+              rec_res: [
+                { question: "求A1到A10的和" },
+                { question: "求A1到A10的平均值" },
+                { question: "求A1到A10的最大值" }
+              ]
+            }
+          }
+        });
+      }
+
+      const userPrompt = String(
+        body?.msg_body?.message?.content ||
+        body?.biz_body?.biz_params?.question ||
+        body?.biz_body?.biz_params?.query ||
+        body?.question ||
+        body?.query ||
+        body?.content ||
+        body?.text ||
+        body?.prompt ||
+        body?.message?.content ||
+        body?.session_info?.message?.content ||
+        (Array.isArray(body?.messages) ? body.messages.map((m) => m?.content || "").filter(Boolean).join("\n") : "") ||
+        ""
+      ).trim();
+      let rawTables = body?.biz_body?.biz_params?.tables || body?.tables || body?.table || body?.table_struct || body?.originTables || "";
+      if (typeof rawTables === "string" && rawTables && (body?.biz_body?.biz_params?.table_encoding === "gzip" || body?.biz_body?.biz_params?.tables_encoding === "gzip")) {
+        try {
+          rawTables = gunzipSync(Buffer.from(rawTables, "base64")).toString("utf8");
+        } catch { /* keep raw */ }
+      }
+      const tableStr = rawTables
+        ? (typeof rawTables === "string" ? rawTables : JSON.stringify(rawTables)).slice(0, 3500)
+        : "";
+      const isCondFmtTask =
+        bizSymbol === "et_condition" ||
+        intentionCode === "wps_et_tableoperation_formatcondition" ||
+        String(body?.biz_body?.function_code || "").includes("FORMATCONDITION") ||
+        String(body?.biz_body?.biz_params?.extra?.function_type || "").toUpperCase() === "FORMATCONDITION";
+      const isFormulaTask =
+        !isCondFmtTask && (
+          pathname.includes("datamining") ||
+          String(intentionCode || body?.task_type || body?.action || "").toLowerCase().includes("formula") ||
+          /公式|求和|求.*和|平均|最大|最小|统计|汇总|sum|average|vlookup|xlookup|if|count/i.test(userPrompt)
+        );
+
+      const condTableCtx = String(body?.biz_body?.biz_params?.table_content || body?.biz_body?.function_parameters?.tableContent || tableStr || "");
+      const condQuestion = String(body?.biz_body?.biz_params?.question || body?.biz_body?.biz_params?.question_content || userPrompt || "大于50标红");
+
+      const messages = isCondFmtTask
+        ? [
+            {
+              role: "system",
+              content: [
+                "你是 WPS 表格条件格式助手。只返回一行 JSON，不要任何多余文字或注释，格式：",
+                '{"js":"let rng = Application.ActiveSheet.Range(\\"A1:A10\\"); let fc = rng.FormatConditions.Add(1, 5, \\"50\\"); fc.Interior.Color = 13551615; fc.Font.Color = 255;"}',
+                "Type: 1=xlCellValue, 2=xlExpression; Operator: 3=Equal, 5=Greater, 6=Less, 7=GreaterEqual, 8=LessEqual, 1=Between。"
+              ].join("\n")
+            },
+            { role: "user", content: [condTableCtx.slice(0, 400), `需求：${condQuestion}`].filter(Boolean).join("\n") }
+          ]
+        : isFormulaTask
+          ? [
+              {
+                role: "system",
+                content: [
+                  "你是 WPS 表格公式助手。请根据用户需求与表格结构，生成一条准确的 Excel/WPS 公式。",
+                  "只返回 JSON，不要附加多余解释。格式：",
+                  '{"formula":"=SUM(A1:A10)","summary":"简短说明","function_explain":"所用函数说明","args_explain":"参数说明"}'
+                ].join("\n")
+              },
+              { role: "user", content: [tableStr ? `表格上下文：\n${tableStr}` : "", `用户需求：${userPrompt || "生成常用汇总公式"}`].filter(Boolean).join("\n\n") }
+            ]
+          : [
+              { role: "system", content: "你是 WPS 表格 AI 助手。请用简洁清晰的中文回答用户问题。" },
+              { role: "user", content: [tableStr ? `表格上下文：\n${tableStr}` : "", userPrompt || "请分析当前表格数据"].filter(Boolean).join("\n\n") }
+            ];
+
+      let replyText = "";
+      let formulaOut = null;
+      let modelName = "local-model";
+      try {
+        const out = await askLocalModel(deps, messages);
+        replyText = out.reply || "";
+        modelName = out.modelName;
+        if (typeof deps.recordLastReply === "function" && replyText) {
+          deps.recordLastReply(replyText, "et-v2");
+        }
+        if (isFormulaTask) {
+          formulaOut = extractFormulaFromText(replyText);
+        }
+      } catch (error) {
+        replyText = `[本地网关] 模型调用失败：${error.message}`;
+        modelName = "local-fallback";
+        if (isFormulaTask) {
+          formulaOut = {
+            formula: "=SUM(A1:A10)",
+            explanation: { summary: replyText, function_explain: "", args_explain: "" }
+          };
+        }
+      }
+
+      const cleanJsCode = isCondFmtTask
+        ? (() => {
+            const rawText = String(replyText || "").trim();
+            let candidate = "";
+            const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+            if (jsonMatch) {
+              try {
+                const parsed = JSON.parse(jsonMatch[0]);
+                if (typeof parsed?.js === "string" && parsed.js.trim()) {
+                  candidate = parsed.js.trim();
+                } else if (typeof parsed?.code === "string" && parsed.code.trim()) {
+                  candidate = parsed.code.trim();
+                }
+              } catch { /* fallback below */ }
+            }
+            if (!candidate) {
+              const m = rawText.match(/```(?:javascript|js)?\s*\r?\n?([\s\S]*?)```/i);
+              candidate = (m ? m[1] : rawText).trim();
+            }
+            if (!isValidCondFmtJs(candidate)) {
+              candidate = "";
+            } else {
+              const lines = candidate
+                .split(/\r?\n/)
+                .map((l) => l.trim())
+                .filter((l) => l && !/^[\u4e00-\u9fff]/.test(l) && !l.startsWith("```"));
+              candidate = lines.join("\n").trim();
+              if (!isValidCondFmtJs(candidate)) candidate = "";
+            }
+            return candidate || 'var rng = Application.ActiveSheet.Range("A1:A10");\nvar fc = rng.FormatConditions.Add(1, 5, "50");\nfc.Interior.Color = 13551615;\nfc.Font.Color = 255;';
+          })()
+        : "";
+      const condFmtMacroOutput = isCondFmtTask
+        ? (() => {
+            const body = /\bfunction\s+Macro\s*\(/.test(cleanJsCode)
+              ? cleanJsCode
+              : `function Macro() {\n${cleanJsCode}\n}`;
+            // stage48: ketaiconditionalformat.dll executes the fenced code directly only when it
+            // contains a "Macro();" call (otherwise it expects a cloud-side handler js that is not
+            // present locally and fails with jsExecFailed). Always append the invocation.
+            const withCall = /(^|\n)\s*Macro\s*\(\s*\)\s*;/.test(body) ? body : `${body}\nMacro();`;
+            return `\`\`\`javascript\n${withCall}\n\`\`\``;
+          })()
+        : "";
+      const displayContent = isCondFmtTask ? condFmtMacroOutput : (formulaOut ? formulaOut.formula : replyText);
+      const explainText = formulaOut ? (formulaOut.explanation?.summary || replyText) : replyText;
+      const msgId = `v2-msg-${Date.now()}`;
+      const formulaResObj = {
+        formula: formulaOut ? formulaOut.formula : displayContent,
+        explain: explainText,
+        output: formulaOut ? formulaOut.formula : displayContent
+      };
+      const condFmtCodexNode = isCondFmtTask ? { data: { excel_js_res: { output: condFmtMacroOutput } } } : null;
+      const condFmtBizInfo = isCondFmtTask
+        ? {
+            code: 0,
+            code_msg: "",
+            model_type: "qingqiu_codex",
+            msg_content: condFmtMacroOutput,
+            intention_code: "wps_et_tableoperation_formatcondition",
+            qingqiu_codex: condFmtCodexNode,
+            data: { excel_js_res: { output: condFmtMacroOutput } },
+            excel_js_res: { output: condFmtMacroOutput },
+            output: condFmtMacroOutput
+          }
+        : null;
+      const resultData = {
+        chat_sess_id: sessionId,
+        session_id: sessionId,
+        msg_id: msgId,
+        msg_finished: true,
+        model: modelName,
+        content: displayContent,
+        text: displayContent,
+        formula: formulaOut ? formulaOut.formula : "",
+        formula_res: formulaOut ? formulaOut.formula : "",
+        explain: explainText,
+        recommendations: formulaOut ? [formulaOut] : [],
+        ...(isCondFmtTask
+          ? {
+              msg_content: condFmtMacroOutput,
+              intention_code: "wps_et_tableoperation_formatcondition",
+              model_type: "qingqiu_codex",
+              qingqiu_codex: condFmtCodexNode,
+              excel_js_res: { output: condFmtMacroOutput },
+              output: condFmtMacroOutput,
+              biz_info: condFmtBizInfo,
+              data: { biz_info: condFmtBizInfo, data: { biz_info: condFmtBizInfo }, msg_content: condFmtMacroOutput, excel_js_res: { output: condFmtMacroOutput } }
+            }
+          : {}),
+        msg_body: {
+          message: {
+            role: "assistant",
+            content: displayContent,
+            reason: ""
+          }
+        },
+        biz_body: {
+          biz_info: {
+            code: 0,
+            code_msg: "",
+            model_type: isCondFmtTask ? "qingqiu_codex" : "local",
+            formula_session_id: sessionId,
+            formula_res: formulaResObj,
+            ...(isCondFmtTask
+              ? {
+                  data: { excel_js_res: { output: condFmtMacroOutput } },
+                  qingqiu_codex: { data: { excel_js_res: { output: condFmtMacroOutput } } },
+                  excel_js_res: { output: condFmtMacroOutput },
+                  output: condFmtMacroOutput
+                }
+              : {})
+          }
+        },
+        message_data: {
+          id: msgId,
+          role: "assistant",
+          content: { delta: displayContent, full: displayContent, content_type: "text" },
+          msg_finished: true
+        }
+      };
+
+      if (pathname === "/api/v2/chatet/datamining/async/create") {
+        const taskId = `v2-task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        V2_ASYNC_TASKS.set(taskId, resultData);
+        if (V2_ASYNC_TASKS.size > 50) {
+          const oldest = V2_ASYNC_TASKS.keys().next().value;
+          if (oldest) V2_ASYNC_TASKS.delete(oldest);
+        }
+        return v2Ok({ task_id: taskId, req_id: taskId, status: "done", ...resultData }, { task_id: taskId });
+      }
+
+      const wantStream = body?.stream === true || String(req.headers.accept || "").includes("text/event-stream");
+      if (wantStream) {
+        res.writeHead(200, {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache, no-transform",
+          "access-control-allow-origin": "*"
+        });
+        const frame1 = v2Encrypted
+          ? { code: 0, result: "ok", msg: "", data: encryptV2Payload({ ...resultData, msg_finished: false, stream_status: "reply" }) }
+          : { code: 0, result: "ok", msg: "", data: { ...resultData, stream_status: "reply" } };
+        const frame2 = v2Encrypted
+          ? { code: 0, result: "ok", msg: "", data: encryptV2Payload({ ...resultData, msg_finished: true, stream_status: "done" }) }
+          : { code: 0, result: "ok", msg: "", data: { ...resultData, stream_status: "done" } };
+        res.write(`data: ${JSON.stringify(frame1)}\n\n`);
+        res.write(`data: ${JSON.stringify(frame2)}\n\n`);
+        return res.end();
+      }
+      return v2Ok(resultData);
+    }
+
+    return v2Ok({ session_id: sessionId, path: pathname });
+  }
 
   /* ---------- 1. 权限与配置/指令探测桩（保持表格 AI 面板畅通） ---------- */
   if (pathname.startsWith("/office/v5/ai/ingress/privilege/")) {

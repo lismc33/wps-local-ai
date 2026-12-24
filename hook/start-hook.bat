@@ -22,7 +22,7 @@ goto usage
 
 :usage
 echo usage: %~nx0 {start^|status^|stop}
-echo   start  - ensure gateway is UP, then launch WPS-gated watchdog (and runner if wps.exe is running)
+echo   start  - ensure gateway is UP, then launch WPS-gated watchdog (and runner if wps/et/wpspdf/wpp is running)
 echo   status - gateway + hook/watchdog heartbeat/attached PIDs + P0/P1/pollution + selfcheck consistency (yellow = warning)
 echo   stop   - stop watchdog first, then unload hook serially (WPS itself is untouched)
 exit /b 1
@@ -57,12 +57,18 @@ if errorlevel 1 (
   exit /b 0
 )
 
-rem Stage34/37 WPS gating: if no wps.exe is running, only launch watchdog (mode=idle-no-wps) instead of spawning an idle runner.
-tasklist /FI "IMAGENAME eq wps.exe" /NH 2>nul | find /i "wps.exe" >nul
-if errorlevel 1 (
-  echo [start] no wps.exe running - skipping immediate runner launch; watchdog will stay in idle-no-wps standby until WPS starts.
+rem Stage34/37/44 WPS gating: if no WPS process (wps/et/wpspdf/wpp) is running, only launch watchdog (mode=idle-no-wps) instead of spawning an idle runner.
+set "WPS_RUNNING=0"
+for %%P in (wps.exe et.exe wpspdf.exe wpp.exe) do (
+  if "!WPS_RUNNING!"=="0" (
+    tasklist /FI "IMAGENAME eq %%P" /NH 2>nul | find /i "%%P" >nul
+    if not errorlevel 1 set "WPS_RUNNING=1"
+  )
+)
+if "!WPS_RUNNING!"=="0" (
+  echo [start] no WPS process ^(wps/et/wpspdf/wpp^) running - skipping immediate runner launch; watchdog will stay in idle-no-wps standby until WPS starts.
 ) else (
-  echo [start] wps.exe detected - ensuring stage24 hook runner is running ...
+  echo [start] WPS process detected ^(wps/et/wpspdf/wpp^) - ensuring stage24 hook runner is running ...
   powershell -NoProfile -Command "$r=@(Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*wps_ai_hook.py*' }); if($r.Count -eq 0){ Start-Process -FilePath '%PY%' -ArgumentList @('%HOOK%wps_ai_hook.py') -WorkingDirectory '%HOOK%' -WindowStyle Minimized; Write-Output '[start] hook runner launched' } else { Write-Output ('[start] hook runner already running pid=' + ($r.ProcessId -join ',') + ' - not starting a second one') }"
   ping -n 4 127.0.0.1 >nul
   powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -like '*wps_ai_hook.py*' } | ForEach-Object { Set-Content -Path '%PIDFILE%' -Value $_.ProcessId; Write-Output ('[start] hook pid=' + $_.ProcessId) }"

@@ -176,7 +176,9 @@ async function main() {
         GATEWAY_PORT: String(gwPort),
         DSH_WPS_REQ_LOG: reqLog,
         DSH_HOOK_DIR: hookDir,
-        DSH_AI_KEY_FILE: keyFile
+        DSH_AI_KEY_FILE: keyFile,
+        DSH_COMPOSE_SAMPLES: join(tmpDir, "compose_samples.jsonl"),
+        DSH_MODEL_CALL_LOG: join(tmpDir, "model_calls.jsonl")
       },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true

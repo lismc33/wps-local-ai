@@ -22,9 +22,15 @@ import {
   isCoworkWsPath
 } from "./cowork-bridge.mjs";
 import { decryptRequest, encryptResponse, getEncryptionInfo } from "./ai-encryption.mjs";
+import { decodeV2Request } from "./v2-crypto.mjs";
 import { handleEtAi, isEtAiPath } from "./et-bridge.mjs";
 import { handleWppAi, isWppAiPath } from "./wpp-bridge.mjs";
 import { handlePdfAi, isPdfAiPath } from "./pdf-bridge.mjs";
+/* stage42：统一权益桩（/privilege_auth/v2/*、/office/v5/ai/ingress/privilege/*、function_list 全量启用）。
+ * 必须在 isEtAiPath / isWppAiPath / isPdfAiPath 与 PASSTHROUGH 兜底之前分发；
+ * DSH_ENTITLEMENT_STUB=0 时整体关闭，走原有各 bridge 逻辑（回退对照）。 */
+import { handleEntitlement, isEntitlementPath } from "./entitlement-stub.mjs";
+const ENTITLEMENT_STUB = process.env.DSH_ENTITLEMENT_STUB !== "0";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 /* 自测可用 DSH_GATEWAY_CONFIG / GATEWAY_PORT / DSH_WPS_REQ_LOG 指向临时文件，避免污染正式配置与证据日志。 */
@@ -500,7 +506,8 @@ const CORS_ALLOW_HEADERS = [
   "x-client-hdid1", "x-client-hdid3", "x-pop-token", "x-cc-product", "x-component",
   "x-device-id", "x-product", "x-api-ver", "x-heartbeat", "x-event-type", "event_type",
   "x-encryption-algorithm", "x-encryption-param", "x-encryption-app-key", "x-encryption-id", "x-encryption-public-key",
-  "client-type", "open_position", "traceparent", "baggage"
+  "client-type", "client-ver", "client-chan", "client-lang", "x-client-web", "x-user-token", "x-csrftoken",
+  "open_position", "traceparent", "baggage"
 ].join(", ");
 
 function sendJson(res, status, body) {
@@ -519,6 +526,56 @@ const WPS_REQ_LOG = process.env.DSH_WPS_REQ_LOG || fileURLToPath(new URL("../hoo
 const HOOK_DIR = process.env.DSH_HOOK_DIR || fileURLToPath(new URL("../hook", import.meta.url));
 /* stage33 DIAG13：停止草稿探针轨迹（渲染器 fetch 上报；与正式证据日志隔离） */
 const DIAG13_LOG = process.env.DSH_DIAG13_LOG || join(HOOK_DIR, "stage33_diag13.jsonl");
+/* stage46：可验证的模型调用日志（只记元信息，不记 prompt 全文与任何密钥/Cookie/token）。
+ * 可通过 DSH_MODEL_CALL_LOG 覆盖，便于隔离自测写入临时文件。 */
+const MODEL_CALL_LOG = process.env.DSH_MODEL_CALL_LOG || join(HOOK_DIR, "gateway_model_calls.jsonl");
+
+function appendModelCallLog(entry) {
+  try {
+    mkdir(dirname(MODEL_CALL_LOG), { recursive: true })
+      .then(() => appendFile(MODEL_CALL_LOG, JSON.stringify(entry) + "\n", "utf8"))
+      .catch(() => {});
+  } catch { /* 日志失败不影响主流程 */ }
+}
+
+function measureReplyLen(plan) {
+  if (typeof plan === "string") return plan.length;
+  if (typeof plan?.reply === "string") return plan.reply.length;
+  if (plan && typeof plan === "object") {
+    try { return JSON.stringify(plan).length; } catch { return 0; }
+  }
+  return 0;
+}
+
+async function callModelLogged(path, cfg, messages, options) {
+  const t0 = Date.now();
+  const modelName = String(cfg?.model?.name || cfg?.model?.provider || "unknown");
+  try {
+    const plan = await callModel(cfg, messages, options);
+    const replyLen = measureReplyLen(plan);
+    appendModelCallLog({
+      at: new Date().toISOString(),
+      path: String(path || ""),
+      model: modelName,
+      ms: Date.now() - t0,
+      ok: true,
+      degraded: false,
+      replyLen
+    });
+    return plan;
+  } catch (error) {
+    appendModelCallLog({
+      at: new Date().toISOString(),
+      path: String(path || ""),
+      model: modelName,
+      ms: Date.now() - t0,
+      ok: false,
+      degraded: true,
+      replyLen: 0
+    });
+    throw error;
+  }
+}
 
 /**
  * stage32 /api/hook-status：把 hook\ 目录里的运行时证据汇总成一份结构化状态，
@@ -532,9 +589,9 @@ const DIAG13_LOG = process.env.DSH_DIAG13_LOG || join(HOOK_DIR, "stage33_diag13.
 async function apiHookStatus(res) {
   const out = { ok: true, hookDir: HOOK_DIR, gateway: `http://${host}:${port}`, checkedAt: new Date().toISOString() };
   const warnings = [];
-  /* stage33：PID 复用防护 —— Windows 会把已退出进程的 pid 分配给无关进程（实测 15444/15644 被
-   * PowerShell/其他程序复用），仅用 process.kill(pid,0) 会把死 wps 误判为存活。attachedWps 必须
-   * 同时满足「pid 存活」且「进程名为 wps.exe」。tasklist 按 pid 过滤，一次调用取全部，10s 缓存。 */
+  /* stage33/44：PID 复用防护 —— Windows 会把已退出进程的 pid 分配给无关进程（实测 15444/15644 被
+   * PowerShell/其他程序复用），仅用 process.kill(pid,0) 会把死 WPS 进程误判为存活。attachedWps 必须
+   * 同时满足「pid 存活」且「进程名为 wps.exe / et.exe / wpspdf.exe / wpp.exe」。一次 tasklist 取全部，10s 缓存。 */
   let wpsPidSet = null;
   let wpsPidSetAt = 0;
   async function getWpsPidSet() {
@@ -547,10 +604,10 @@ async function apiHookStatus(res) {
     try {
       const { execFile } = await import("node:child_process");
       const { promisify } = await import("node:util");
-      const { stdout } = await promisify(execFile)("tasklist", ["/FI", "IMAGENAME eq wps.exe", "/FO", "CSV", "/NH"], { windowsHide: true, timeout: 8000 });
+      const { stdout } = await promisify(execFile)("tasklist", ["/FO", "CSV", "/NH"], { windowsHide: true, timeout: 8000 });
       const set = new Set();
       for (const line of stdout.split(/\r?\n/)) {
-        const m = /^"wps\.exe","(\d+)"/i.exec(line.trim());
+        const m = /^"(?:wps|et|wpspdf|wpp)\.exe","(\d+)"/i.exec(line.trim());
         if (m) set.add(Number(m[1]));
       }
       wpsPidSet = set; wpsPidSetAt = Date.now();
@@ -677,7 +734,7 @@ async function apiHookStatus(res) {
       const sc = JSON.parse(scText);
       out.selfcheck = sc;
       const missing = Object.entries(sc.hooks || {})
-        .filter(([, v]) => v !== true && v !== 'n/a')
+        .filter(([, v]) => v !== true && v !== 'n/a' && v !== 'diag' && v !== 'off') // stage42：diag/off 为合法态
         .map(([k]) => k);
       if (missing.length) warnings.push(`hook points NOT hit (WPS upgrade or layout change?): ${missing.join(", ")}`);
       if (sc.accountPolluted) warnings.push("account service was rewritten (P0 whitelist leak)");
@@ -749,7 +806,7 @@ async function readText(req) {
  *   const r = e; const o = r.data ?? r;
  *   const i = o.message_data?.content?.full;   // string => 显示文本
  */
-const COMPOSE_LOG = fileURLToPath(new URL("../hook/compose_samples.jsonl", import.meta.url));
+const COMPOSE_LOG = process.env.DSH_COMPOSE_SAMPLES || fileURLToPath(new URL("../hook/compose_samples.jsonl", import.meta.url));
 
 function extractComposePrompt(body) {
   try {
@@ -793,7 +850,7 @@ async function apiWpsCompose(req, res) {
   const info = extractComposePrompt(raw);
   // 原始样本落盘（仅本地，用于响应格式核对；不外传）
   try {
-    await mkdir(fileURLToPath(new URL("../hook/", import.meta.url)), { recursive: true });
+    await mkdir(dirname(COMPOSE_LOG), { recursive: true });
     await appendFile(COMPOSE_LOG, JSON.stringify({ at: new Date().toISOString(), url: req.url, body: raw }) + "\n", "utf8");
   } catch { /* 日志失败不影响主流程 */ }
 
@@ -809,7 +866,8 @@ async function apiWpsCompose(req, res) {
     // 默认用 selectedModel（与热重载 modelProfiles.api 同源）；?profile=<name> 可切换档案
     const profileName = new URL(req.url, "http://localhost").searchParams.get("profile");
     const model = selectedModel({ modelProfile: profileName || process.env.DSH_COWORK_MODEL_PROFILE || "api" });
-    const plan = await callModel({ ...config, model }, messages);
+    const composePath = new URL(req.url || "/aigc/completions/compose", "http://localhost").pathname;
+    const plan = await callModelLogged(composePath, { ...config, model }, messages);
     reply = String(plan.reply || "");
     recordLastReply(reply, "compose");
   } catch (error) {
@@ -972,7 +1030,7 @@ async function apiChat(req, res) {
 
     const model = selectedModel(body);
     event(res, "tool.requested", { name: "model.chat", input: { model: model.name || "echo", profile: body.modelProfile || "dsh" } });
-    const plan = await callModel({ ...config, model }, messages);
+    const plan = await callModelLogged("/api/chat", { ...config, model }, messages);
     event(res, "tool.result", { name: "model.chat", status: "success" });
 
     const ops = Array.isArray(plan.ops) ? plan.ops : [];
@@ -1310,7 +1368,7 @@ async function apiV1Chat(req, res) {
       reply = j.text || "";
     } else {
       const model = selectedModel(body);
-      const plan = await callModel({ ...config, model }, messages);
+      const plan = await callModelLogged("/v1/chat/completions", { ...config, model }, messages);
       reply = String(plan.reply || "");
       recordLastReply(reply, "v1-chat");
     }
@@ -1381,9 +1439,31 @@ async function apiHistory(req, res, m) {
     try { body = rawText ? JSON.parse(rawText) : {}; } catch { body = {}; }
   }
   const finish = (payload) => {
-    const text = JSON.stringify(payload, null, 2);
+    const sendCompact = (obj) => {
+      const body = JSON.stringify(obj);
+      res.writeHead(200, {
+        "content-type": "application/json; charset=utf-8",
+        "content-length": Buffer.byteLength(body, "utf8"),
+        "access-control-allow-origin": "*"
+      });
+      return res.end(body);
+    };
+    if (encCtx?.algorithm === "AESGCM") {
+      // Native kaichatclient.DLL (AESGCM) parses single-line outer JSON and AES-GCM decrypts JSON["data"]
+      const inner = JSON.stringify(payload?.data ?? {});
+      const encData = encryptResponse(inner, encCtx);
+      if (encData) {
+        return sendCompact({
+          code: payload.code ?? 0,
+          result: payload.result || "ok",
+          msg: payload.msg ?? "",
+          data: encData
+        });
+      }
+    }
+    const text = JSON.stringify(payload);
     const enc = encCtx ? encryptResponse(text, encCtx) : null;
-    if (!enc) return sendJson(res, 200, payload);
+    if (!enc) return sendCompact(payload);
     res.writeHead(200, { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*" });
     return res.end(enc);
   };
@@ -1396,7 +1476,15 @@ async function apiHistory(req, res, m) {
   if (m[1] === "create") {
     // 真实请求体：{filter:{product,component,client_type,carrier,entry}, scene:{type,id,symbol}}
     const rec = await createSessionRecord({ source: "aigc", scene: body.scene, filter: body.filter });
-    return finish({ code: 0, result: "success", msg: "", data: { session_id: rec.session_id }, session_id: rec.session_id });
+    const nowSec = Math.floor(Date.now() / 1000);
+    const data = {
+      session_id: rec.session_id,
+      chat_sess_id: rec.session_id,
+      created_at: nowSec,
+      expire_at: nowSec + 3600,
+      expires_in: 3600
+    };
+    return finish({ code: 0, result: "ok", msg: "", data, session_id: rec.session_id });
   }
   if (m[1] === "close") {
     const sid = String(body.session_id || body.chat_sess_id || body.params?.session_id || "");
@@ -1446,10 +1534,18 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://${host}:${port}`);
   const pathname = url.pathname;
 
-  // ---- WPS AI 流量全量记录（stage25）：记录 WPS 侧打到网关的每一个请求 ----
-  // 目的：定位「会话创建失败」等前置接口，字段名/顺序以真实样本为准，不做盲改。
+  // ---- WPS AI 流量全量记录（stage25 / stage46 扩展）：记录 WPS 侧打到网关的每一个请求 ----
+  // 目的：定位「会话创建失败」等前置接口与 404/未覆盖路由，字段名/顺序以真实样本为准，不做盲改。
+  // stage46：仅排除 /api/ 下的本地管理接口白名单，让 /api/v2/* 与所有 404 的 /office/v5/ai/* 均落盘。
   // 落盘：hook/wps_requests.jsonl（仅本地；请求头中的 Cookie / token 一律脱敏）
-  const shouldLog = !pathname.startsWith("/api/") && !pathname.startsWith("/v1/")
+  const localAdminApiPrefixes = [
+    "/api/health", "/api/models", "/api/config", "/api/status",
+    "/api/hook-status", "/api/diag", "/api/diag13", "/api/office",
+    "/api/chat", "/api/ai-bridge", "/api/lingxi", "/api/history",
+    "/api/last-reply", "/api/ui"
+  ];
+  const isLocalAdminApi = localAdminApiPrefixes.some((p) => pathname === p || pathname.startsWith(p + "/"));
+  const shouldLog = !isLocalAdminApi && !pathname.startsWith("/v1/")
     && !pathname.startsWith("/addins/") && !pathname.startsWith("/favicon");
   let tee = null;
   if (shouldLog) {
@@ -1459,20 +1555,36 @@ const server = http.createServer(async (req, res) => {
     tee.on("data", (c) => chunks.push(c));
     tee.on("end", () => {
       try {
-        const bodyText = Buffer.concat(chunks).toString("utf8");
+        const rawBuf = Buffer.concat(chunks);
+        const isBinaryUpload = pathname.startsWith("/local/pdf-upload/")
+          || (rawBuf.length >= 4 && rawBuf[0] === 0x89 && rawBuf[1] === 0x50 && rawBuf[2] === 0x4e && rawBuf[3] === 0x47)
+          || (rawBuf.length >= 4 && rawBuf[0] === 0x25 && rawBuf[1] === 0x50 && rawBuf[2] === 0x44 && rawBuf[3] === 0x46);
+        const bodyText = isBinaryUpload ? `<binary ${rawBuf.length} bytes>` : rawBuf.toString("utf8");
         const hdr = {};
         for (const [k, v] of Object.entries(req.headers)) {
           hdr[k] = /cookie|token|authorization|sid|secret|key/i.test(k.toLowerCase())
             ? "<redacted>"
             : (Array.isArray(v) ? v.join(",") : v);
         }
-        appendFile(WPS_REQ_LOG, JSON.stringify({
+        const logEntry = {
           at: new Date().toISOString(),
           method: req.method,
           url: redactUrl(req.url),
           headers: hdr,
           body: bodyText.slice(0, 20000)
-        }) + "\n", "utf8").catch(() => {});
+        };
+        if (pathname.startsWith("/api/v2/") && bodyText) {
+          const v2d = decodeV2Request(bodyText);
+          if (v2d.encrypted && v2d.body && typeof v2d.body === "object") {
+            logEntry.v2Decoded = {
+              keys: Object.keys(v2d.body).slice(0, 20),
+              plainLen: v2d.raw.length,
+              symbol: v2d.body?.scenes?.[0]?.symbol || v2d.body?.biz_body?.sec_text?.scene || "",
+              hasPrompt: Boolean(v2d.body?.msg_body?.message?.content || v2d.body?.question || v2d.body?.query)
+            };
+          }
+        }
+        appendFile(WPS_REQ_LOG, JSON.stringify(logEntry) + "\n", "utf8").catch(() => {});
       } catch { /* ignore */ }
     });
     req.pipe(tee);          // tee 只是旁路，不消费原始 req
@@ -1557,20 +1669,35 @@ const server = http.createServer(async (req, res) => {
      * 否则 SDK initConfig 抛 "invalid config"，侧栏在拉列表前就报「网络异常」。 */
     if (pathname === "/office/v5/commons/security/encryption/info" && req.method === "GET") {
       if (HISTORY_PASSTHROUGH) return await forwardOfficial(req, res, pathname, url);
-      return sendJson(res, 200, { code: 0, msg: "success", data: await getEncryptionInfo(), more: null });
+      return sendJson(res, 200, { code: 0, msg: "success", data: await getEncryptionInfo(req), more: null });
     }
 
-    /* ---------- 表格（Excel / ET）AI 路由（stage38 / Step 5A）---------- */
+    /* ---------- 统一权益桩（stage42 / 任务 1）----------
+     * /privilege_auth/v2/* + /office/v5/ai/ingress/privilege/* + function_list + preference_settings。
+     * 位置约束：必须位于 isEtAiPath / isWppAiPath / isPdfAiPath 与 PASSTHROUGH 兜底之前；
+     * DSH_ENTITLEMENT_STUB=0 时跳过（ingress/privilege 回落 et-bridge 既有分支，回退对照）。 */
+    if (ENTITLEMENT_STUB && isEntitlementPath(pathname)) {
+      return await handleEntitlement(req, res, pathname, {
+        readText,
+        sendJson,
+        decryptRequest,
+        encryptResponse,
+        log: (m) => console.log(`[entitlement-stub] ${m}`)
+      });
+    }
+
+    /* ---------- 表格（Excel / ET）AI 路由（stage38 / Step 5A；stage46 扩充 /api/v2/*）---------- */
     if (isEtAiPath(pathname)) {
       if (PASSTHROUGH) return await forwardOfficial(req, res, pathname, url);
       return await handleEtAi(req, res, pathname, {
-        callModel,
+        callModel: (cfg, msgs, opts) => callModelLogged(pathname, cfg, msgs, opts),
         config,
         getModel: () => selectedModel({ modelProfile: process.env.DSH_COWORK_MODEL_PROFILE || "api" }),
         decryptRequest,
         encryptResponse,
         readText,
-        sendJson
+        sendJson,
+        recordLastReply
       });
     }
 
@@ -1578,7 +1705,7 @@ const server = http.createServer(async (req, res) => {
     if (isWppAiPath(pathname)) {
       if (PASSTHROUGH) return await forwardOfficial(req, res, pathname, url);
       return await handleWppAi(req, res, pathname, {
-        callModel,
+        callModel: (cfg, msgs, opts) => callModelLogged(pathname, cfg, msgs, opts),
         config,
         getModel: () => selectedModel({ modelProfile: process.env.DSH_COWORK_MODEL_PROFILE || "api" }),
         decryptRequest,
@@ -1592,13 +1719,14 @@ const server = http.createServer(async (req, res) => {
     if (isPdfAiPath(pathname)) {
       if (PASSTHROUGH) return await forwardOfficial(req, res, pathname, url);
       return await handlePdfAi(req, res, pathname, {
-        callModel,
+        callModel: (cfg, msgs, opts) => callModelLogged(pathname, cfg, msgs, opts),
         config,
         getModel: () => selectedModel({ modelProfile: process.env.DSH_COWORK_MODEL_PROFILE || "api" }),
         decryptRequest,
         encryptResponse,
         readText,
-        sendJson
+        sendJson,
+        recordLastReply
       });
     }
 
@@ -1678,7 +1806,7 @@ server.on("upgrade", (req, socket, head) => {
       return;
     }
     handleCoworkWs(req, socket, head, {
-      callModel,
+      callModel: (cfg, msgs, opts) => callModelLogged(url.pathname, cfg, msgs, opts),
       config,
       withResolvedApiKey,
       getModel: () => selectedModel({ modelProfile: process.env.DSH_COWORK_MODEL_PROFILE || "api" }),

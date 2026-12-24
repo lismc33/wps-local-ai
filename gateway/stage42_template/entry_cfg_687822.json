@@ -1,0 +1,673 @@
+{
+  "p": {
+    "list": [
+      {
+        "type": "category",
+        "key": "decision_bar",
+        "common_params": {
+          "visible": false
+        },
+        "children": [
+          {
+            "type": "function",
+            "key": "decision_continue",
+            "display_params": {
+              "label": "续写",
+              "icon": "Pen",
+              "type": "decision_continue",
+              "i18n_label": "{{.I18N_WPS_FUNC_DECISION_CONTINUE_LABEL}}"
+            },
+            "children": null,
+            "function_params": {
+              "prompt": {
+                "prompt_id": "wps_generate_continue_by_confirm",
+                "prompt_replace": {},
+                "prompt_type": "kpp",
+                "prompt_output_type": "text"
+              },
+              "intention_code": "kdocs_wps_generate_modify_continue",
+              "is_send_now": true,
+              "editor_value": "",
+              "placeholder": "",
+              "features": {
+                "decision_functions": {
+                  "immediate": true,
+                  "rewrite_idea": {
+                    "type": "continue"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "category",
+            "key": "decision_adjust",
+            "display_params": {
+              "label": "调整",
+              "type": "decision_adjust",
+              "icon": "Admin",
+              "i18n_label": "{{.I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL}}"
+            },
+            "children": [
+              {
+                "type": "category",
+                "key": "decision_transform_style",
+                "display_params": {
+                  "label": "润色",
+                  "icon": "Polish",
+                  "i18n_label": "{{.I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL}}"
+                },
+                "children": [
+                  {
+                    "type": "function",
+                    "key": "decision_generate_modifynew",
+                    "display_params": {
+                      "label": "快速润色",
+                      "i18n_label": "{{.I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL}}"
+                    },
+                    "children": null,
+                    "function_params": {
+                      "prompt": {
+                        "prompt_id": "wps_generate_byconfirm_modifynew",
+                        "prompt_replace": {},
+                        "prompt_type": "kpp",
+                        "prompt_output_type": "text"
+                      },
+                      "intention_code": "kdocs_wps_generate_byconfirm",
+                      "is_send_now": true,
+                      "editor_value": "",
+                      "placeholder": "",
+                      "features": {
+                        "decision_functions": {
+                          "immediate": {
+                            "type": "adjust"
+                          },
+                          "rewrite_idea": {
+                            "type": "modifyNew"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "function",
+                    "key": "decision_more_formal",
+                    "display_params": {
+                      "label": "更正式",
+                      "i18n_label": "{{.I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL}}"
+                    },
+                    "children": null,
+                    "function_params": {
+                      "prompt": {
+                        "prompt_id": "wps_generate_byconfirm_modifyformal",
+                        "prompt_replace": {},
+                        "prompt_type": "kpp",
+                        "prompt_output_type": "text"
+                      },
+                      "intention_code": "kdocs_wps_generate_byconfirm",
+                      "is_send_now": true,
+                      "editor_value": "",
+                      "placeholder": "",
+                      "features": {
+                        "decision_functions": {
+                          "immediate": {
+                            "type": "adjust"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "function",
+                    "key": "decision_more_lively",
+                    "display_params": {
+                      "label": "更活泼",
+                      "i18n_label": "{{.I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL}}"
+                    },
+                    "children": null,
+                    "function_params": {
+                      "prompt": {
+                        "prompt_id": "wps_generate_byconfirm_modifyhappy",
+                        "prompt_replace": {},
+                        "prompt_type": "kpp",
+                        "prompt_output_type": "text"
+                      },
+                      "intention_code": "kdocs_wps_generate_byconfirm",
+                      "is_send_now": true,
+                      "editor_value": "",
+                      "placeholder": "",
+                      "features": {
+                        "decision_functions": {
+                          "immediate": {
+                            "type": "adjust"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "function",
+                    "key": "decision_more_colloquial",
+                    "display_params": {
+                      "label": "口语化",
+                      "i18n_label": "{{.I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL}}"
+                    },
+                    "children": null,
+                    "function_params": {
+                      "prompt": {
+                        "prompt_id": "wps_generate_byconfirm_modifyoral",
+                        "prompt_replace": {},
+                        "prompt_type": "kpp",
+                        "prompt_output_type": "text"
+                      },
+                      "intention_code": "kdocs_wps_generate_byconfirm",
+                      "is_send_now": true,
+                      "editor_value": "",
+                      "placeholder": "",
+                      "features": {
+                        "decision_functions": {
+                          "immediate": {
+                            "type": "adjust"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "function",
+                    "key": "more_academic",
+                    "display_params": {
+                      "label": "更学术",
+                      "priority_level": 11,
+                      "i18n_label": "{{.I18N_WPS_FUNC_MORE_ACADEMIC_LABEL}}"
+                    },
+                    "children": null,
+                    "function_params": {
+                      "ref_content_type": "selection_text",
+                      "prompt": {
+                        "prompt_id": "wps_generate_byconfirm_modifyacademic",
+                        "prompt_replace": {},
+                        "prompt_type": "kpp",
+                        "prompt_output_type": "html"
+                      },
+                      "placeholder": "",
+                      "editor_value": "",
+                      "api_provider": "split",
+                      "intention_code": "kdocs_wps_generate_byconfirm",
+                      "is_send_now": true,
+                      "features": {
+                        "decision_functions": {
+                          "immediate": {
+                            "type": "adjust"
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "function",
+                "key": "decision_expand_length",
+                "display_params": {
+                  "label": "扩写",
+                  "icon": "Expand",
+                  "i18n_label": "{{.I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL}}"
+                },
+                "children": null,
+                "function_params": {
+                  "prompt": {
+                    "prompt_id": "wps_generate_byconfirm_longer",
+                    "prompt_replace": {},
+                    "prompt_type": "kpp",
+                    "prompt_output_type": "text"
+                  },
+                  "intention_code": "kdocs_wps_generate_byconfirm",
+                  "is_send_now": true,
+                  "editor_value": "",
+                  "placeholder": "",
+                  "features": {
+                    "decision_functions": {
+                      "immediate": {
+                        "type": "adjust"
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "function",
+                "key": "decision_shorten_length",
+                "display_params": {
+                  "label": "缩写",
+                  "icon": "Simplify",
+                  "i18n_label": "{{.I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL}}"
+                },
+                "children": null,
+                "function_params": {
+                  "prompt": {
+                    "prompt_id": "wps_generate_byconfirm_shorter",
+                    "prompt_replace": {},
+                    "prompt_type": "kpp",
+                    "prompt_output_type": "text"
+                  },
+                  "intention_code": "kdocs_wps_generate_byconfirm",
+                  "is_send_now": true,
+                  "editor_value": "",
+                  "placeholder": "",
+                  "features": {
+                    "decision_functions": {
+                      "immediate": {
+                        "type": "adjust"
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "function",
+            "key": "decision_retry",
+            "display_params": {
+              "label": "重写",
+              "icon": "RefreshTwo",
+              "type": "decision_retry",
+              "i18n_label": "{{.I18N_WPS_FUNC_DECISION_RETRY_LABEL}}"
+            },
+            "children": null,
+            "function_params": {
+              "prompt": {
+                "prompt_id": "wps_generate_rewrite_by_confirm",
+                "prompt_replace": {},
+                "prompt_type": "kpp",
+                "prompt_output_type": "text"
+              },
+              "intention_code": "kdocs_wps_generate_modify_rewrite",
+              "is_send_now": true,
+              "editor_value": "",
+              "placeholder": ""
+            }
+          }
+        ]
+      }
+    ],
+    "list_view_rule_configs": [
+      {
+        "condition_key": "decision_bar",
+        "rules": {
+          "visible": [
+            [
+              false,
+              [
+                "decision_continue"
+              ]
+            ]
+          ],
+          "sort": [
+            [
+              "",
+              [
+                "decision_adjust",
+                "decision_retry"
+              ],
+              "never"
+            ]
+          ],
+          "group_expand": [
+            "decision_ai_modify"
+          ],
+          "divider_line": [
+            [
+              "decision_transform_style",
+              [
+                [
+                  "decision_generate_modifynew",
+                  "bottom"
+                ]
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "condition_key": "decision_bar_float",
+        "rules": {
+          "visible": [
+            [
+              true,
+              [
+                "decision_continue"
+              ]
+            ]
+          ],
+          "sort": [
+            [
+              "",
+              [
+                "decision_continue",
+                "decision_adjust",
+                "decision_retry"
+              ],
+              "never"
+            ]
+          ],
+          "group_expand": [
+            "decision_ai_modify"
+          ],
+          "divider_line": [
+            [
+              "decision_transform_style",
+              [
+                [
+                  "decision_generate_modifynew",
+                  "bottom"
+                ]
+              ]
+            ]
+          ]
+        }
+      },
+      {
+        "condition_key": "hide_decision_adjust",
+        "rules": {
+          "visible": [
+            {
+              "key": "decision_adjust",
+              "value": false
+            }
+          ]
+        }
+      }
+    ],
+    "conf_source_info": {
+      "proj_id": 144,
+      "proj_ver": 1579,
+      "func_id": 76948,
+      "func_ver": 12,
+      "func_key": "PDF_AI_web_decision",
+      "conf_id": 79049,
+      "effective_time": 1762876800,
+      "expire_time": 4887100799
+    },
+    "i18n": {
+      "zh-CN": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "调整",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "续写",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "润色",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "快速润色",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "更正式",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "更活泼",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "口语化",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "更学术",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "扩写",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "缩写",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "重写"
+      },
+      "en-US": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "Adjust",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "Continue Writing",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "Polish",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "Quick Polish",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "Formal Style",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "Casual Style",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "Colloquial",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "More Academic",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "Expand",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "Shorten",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "Rewrite"
+      },
+      "zh-HK": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "調整",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "續寫",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "潤色",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "快速潤色",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "更正式",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "更活潑",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "口語化",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "更學術",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "擴寫",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "縮寫",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "重寫"
+      },
+      "ja-JP": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "調整",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "続きを書く",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "推敲",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "クイック推敲",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "より正式的",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "より明るい",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "口語的",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "より学術的",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "拡張",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "短縮",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "書き直す"
+      },
+      "es-MX": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "Ajustar",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "Continuar escribiendo",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "Refinar",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "Refinar rápido",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "Más formal",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "Más energía",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "Hablado",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "Más académico",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "Extensiones",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "Abreviatura",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "Reescribir"
+      },
+      "de-DE": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "Anpassen",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "Fortsetzen",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "Polieren",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "Schnelloptimierung",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "Formeller",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "Lebendiger",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "Umgangssprachlich",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "Akademischer",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "Erweitern",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "Kürzen",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "Neu schreiben"
+      },
+      "es-ES": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "Ajustar",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "Continuar Escribiendo",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "Pulir",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "Mejora rápida",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "Más formal",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "Más Vivo",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "Coloquial",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "Más Académico",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "Expandir",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "Acortar",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "Reescribir"
+      },
+      "fr-CA": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "Ajuster",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "Continuer à écrire",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "Peaufiner",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "Peaufiner rapidement",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "Plus formel",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "Plus vivant",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "Plus familier",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "Plus académique",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "Élargir",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "Raccourcir",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "Réécrire"
+      },
+      "fr-FR": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "Ajuster",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "Continuez la rédaction",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "Étoffer",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "Amélioration rapide",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "Plus formel",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "Plus Vivant",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "Oraliser",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "Plus Académique",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "Élargir",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "Raccourcir",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "Réécrire"
+      },
+      "id-ID": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "Setel",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "Tulis Lanjut",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "Memperindah",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "Perbaikan Cepat",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "Lebih Formal",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "Lebih Hidup",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "Bahasa Lisan",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "Lebih Akademik",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "Memperluas",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "Merumuskan",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "Menulis Ulang"
+      },
+      "pl-PL": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "Dopasuj",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "Kontynuuj pisanie",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "Udoskonal",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "Szybka poprawa",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "Bardziej formalnie",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "Bardziej żywy",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "Kolokwialny",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "Bardziej akademicki",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "Rozszerz",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "Skróć",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "Napisz od nowa"
+      },
+      "pt-BR": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "Ajustar",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "Continuar Escrevendo",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "Embelezar",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "Melhoria rápida",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "Mais formal",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "Mais Animado",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "Coloquial",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "Mais Acadêmico",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "Expandir",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "Resumir",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "Reescrever"
+      },
+      "pt-PT": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "Ajustar",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "Continuar a Escrever",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "Refinar",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "Melhorar rapidamente",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "Mais formal",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "Mais Animado",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "Coloquial",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "Mais Acadêmico",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "Expandir",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "Abreviar",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "Reescrever"
+      },
+      "ru-RU": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "Корректировка",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "Продолжить писать",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "Отредактировать",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "Улучшить стиль",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "Более официальный",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "Более живо",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "Разговорный стиль",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "Более академично",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "Расширить",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "Кратко",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "Переписать"
+      },
+      "th-TH": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "ปรับ",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "เขียนต่อ",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "ปรับปรุง",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "ปรับปรุงด่วน",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "เป็นทางการมากขึ้น",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "มีชีวิตชีวามากขึ้น",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "ภาษาพูด",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "ทางวิชาการมากขึ้น",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "ขยายความ",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "ย่อ",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "เขียนใหม่"
+      },
+      "tr-TR": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "Düzenle",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "Devam Et",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "Düzelt",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "Hızlı Düzelt",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "Daha Resmi",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "Daha Canlı",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "Konuşma Dili",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "Daha Akademik",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "Genişlet",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "Kısalt",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "Yeniden Yaz"
+      },
+      "vi-VN": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "Điều chỉnh",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "Viết tiếp",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "Trau chuốt",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "Trau chuốt nhanh",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "Trang trọng hơn",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "Sống động hơn",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "Thân mật hơn",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "Học thuật hơn",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "Mở rộng",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "Rút gọn",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "Viết lại"
+      },
+      "it-IT": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "Regola",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "Continua a scrivere",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "Rifinisci",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "Rifinisci rapidamente",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "Più formale",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "Più vivace",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "Più colloquiale",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "Più accademico",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "Espandi",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "Accorcia",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "Riscrivi"
+      },
+      "ko-KR": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "조정",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "이어 쓰기",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "다듬기",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "빠른 다듬기",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "더 격식 있게",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "더 활기 있게",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "구어체로",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "더 학술적으로",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "확장",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "축약",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "다시 쓰기"
+      },
+      "ms-MY": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "Laraskan",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "Teruskan Menulis",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "Perhalusi",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "Perhalusi Cepat",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "Jadikan Formal",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "Jadikan Ceria",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "Jadikan Santai",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "Jadikan Akademik",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "Kembangkan",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "Pendekkan",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "Tulis Semula"
+      },
+      "ar-SA": {
+        "I18N_WPS_CATEGORY_DECISION_ADJUST_LABEL": "ضبط",
+        "I18N_WPS_FUNC_DECISION_CONTINUE_LABEL": "متابعة الكتابة",
+        "I18N_WPS_CATEGORY_DECISION_TRANSFORM_STYLE_LABEL": "تحسين",
+        "I18N_WPS_FUNC_DECISION_GENERATE_MODIFYNEW_LABEL": "تحسين سريع",
+        "I18N_WPS_FUNC_DECISION_MORE_FORMAL_LABEL": "أكثر رسمية",
+        "I18N_WPS_FUNC_DECISION_MORE_LIVELY_LABEL": "أكثر حيوية",
+        "I18N_WPS_FUNC_DECISION_MORE_COLLOQUIAL_LABEL": "بأسلوب غير رسمي",
+        "I18N_WPS_FUNC_MORE_ACADEMIC_LABEL": "أكثر أكاديمية",
+        "I18N_WPS_FUNC_DECISION_EXPAND_LENGTH_LABEL": "توسيع النص",
+        "I18N_WPS_FUNC_DECISION_SHORTEN_LENGTH_LABEL": "اختصار",
+        "I18N_WPS_FUNC_DECISION_RETRY_LABEL": "إعادة كتابة"
+      }
+    },
+    "i18n_top_keys": [
+      "list_view_rule_configs",
+      "list"
+    ]
+  }
+}

@@ -45,7 +45,7 @@ function Wd-Log([string]$msg) {
 }
 
 function Get-WpsProc {
-  return @(Get-Process -Name 'wps' -ErrorAction SilentlyContinue)
+  return @(Get-Process -Name 'wps','et','wpspdf','wpp' -ErrorAction SilentlyContinue)
 }
 function Get-HookProc {
   return @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
@@ -126,9 +126,9 @@ while ($true) {
     $mode = if ($wpsRunning) { 'active' } else { 'idle-no-wps' }
     if ($mode -ne $lastMode) {
       if ($wpsRunning) {
-        Wd-Log ("wps.exe detected (count={0}) -> mode=active" -f $wpsProc.Count)
+        Wd-Log ("WPS process(es) (wps/et/wpspdf/wpp) detected (count={0}) -> mode=active" -f $wpsProc.Count)
       } else {
-        Wd-Log 'no wps.exe running -> mode=idle-no-wps (standby; runner not launched, gateway kept alive)'
+        Wd-Log 'no WPS process (wps/et/wpspdf/wpp) running -> mode=idle-no-wps (standby; runner not launched, gateway kept alive)'
       }
       $lastMode = $mode
     }

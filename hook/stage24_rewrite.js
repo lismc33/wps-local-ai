@@ -12,8 +12,12 @@
  * │ 这正是「account / drivekdocscn 被改成 http://127.0.0.1:8788」遗留 D 的真正根因。        │
  * └────────────────────────────────────────────────────────────────────────────────────────┘
  *
- * stage24 修正：
- *   P0  sret = a[1]；service 精确白名单（仅 aiapichatserver / aiapichatserverv5）；
+ * stage24 / stage45 修正：
+ *   P0  sret = a[1]；service 精确白名单：
+ *       1) 无条件白名单：aiapichatserver / aiapichatserverv5 -> http://127.0.0.1:8788；
+ *       2) stage45 调用方限定白名单（ENT_REWRITE，默认开启，可通过 --no-ent-rewrite / DSH_ENT_REWRITE=0 关闭）：
+ *          personalaibus / personalaibuskdocs 仅在 caller == kcopilotentrylite.dll 时改写到网关，
+ *          其它调用方原样透传（记 [P0 ent-passthru]），绝不污染 account / drivekdocscn。
  *       白名单外 **完全不写 sret**（只读日志），杜绝中间态与串台。
  *       白名单内改写优先「原地改写」（ref==1 且容量足够），否则用目标进程自己的
  *       ucrtbase!malloc 分配一块 ref=1 的 QArrayData 交给 Qt 正常引用计数与 free，
@@ -42,6 +46,8 @@
 
 var GATEWAY = 'http://127.0.0.1:8788';
 var REWRITE_SERVICES = { 'aiapichatserver': 1, 'aiapichatserverv5': 1 };
+var SCOPED_REWRITE_SERVICES = { 'personalaibus': 1, 'personalaibuskdocs': 1 };
+var SCOPED_REWRITE_CALLER = 'kcopilotentrylite.dll';
 
 var OFFICIAL_AI_URLS = {
     'https://api.wps.cn': 1,
@@ -51,6 +57,468 @@ var OFFICIAL_AI_URLS = {
 };
 
 var P1_ENABLED = /*__P1_ENABLED__*/ true /*__END__*/;
+var ENT_REWRITE = /*__ENT_REWRITE__*/ true /*__END__*/;
+
+/* stage42 权益前置诊断开关（占位）：runner --ent-diag（或 DSH_ENT_DIAG=1）替换为 true。
+ * 为 true 时在 install() 成功、ksolite.dll 就绪后，对 5 个权益相关导出做「只读」
+ * Interceptor.attach（onEnter 计数；onLeave 读 retval.toInt32() 记前 20 次；
+ * Thread.backtrace 取调用者模块名）。绝不 retval.replace、绝不改参数、不改变 WPS 行为。 */
+var ENT_DIAG = /*__ENT_DIAG__*/ false /*__END__*/;
+var ENT_DIAG2 = /*__ENT_DIAG2__*/ false /*__END__*/;
+
+var ENT_DIAG_FNS = [
+    { short: 'CheckAIPrivilegeForbid', exp: '?CheckAIPrivilegeForbid@KPrivilegeResource@@YA_NAEBV?$QMap@VQString@kso_qt@@VQVariant@2@@kso_qt@@@Z', ret: true },
+    { short: 'canOpenUnifyVipDlg', exp: '?canOpenUnifyVipDlg@KAccountSdkProxy@kacctoutsdk@@QEAA_NXZ', ret: true },
+    { short: 'hasCoworkEntrancePrivilege', exp: '?hasCoworkEntrancePrivilege@KCoworkDockPanelUtil@@YA_NAEBVQString@kso_qt@@@Z', ret: true },
+    { short: 'isPrivilegedAccount', exp: '?isPrivilegedAccount@KPluginAuth@@SA_NXZ', ret: true },
+    { short: 'isVip@KCloudSvrProxy', exp: '?isVip@KCloudSvrProxy@@UEAA_NW4VipType@1@@Z', ret: false } // 只记计数，不记返回值
+];
+
+function installEntDiag(KS) {
+    try {
+        var diag = { hooks: [] };
+        ENT_DIAG_FNS.forEach(function (item) {
+            try {
+                var addr = KS.getExportByName(item.exp);
+                if (!addr) throw new Error('export not found');
+                var state = { count: 0, logged: 0 };
+                Interceptor.attach(addr, {
+                    onEnter: function () {
+                        state.count++;
+                        this.__entCtx = this.context;
+                    },
+                    onLeave: function (retval) {
+                        if (!item.ret) return;                       // isVip 只记计数
+                        if (state.logged >= 20) return;              // 前 20 次
+                        state.logged++;
+                        var caller = '<unknown>';
+                        try {
+                            var bt = Thread.backtrace(this.__entCtx, Backtracer.ACCURATE);
+                            for (var i = 0; i < bt.length; i++) {
+                                var m = Process.findModuleByAddress(bt[i]);
+                                if (m) {
+                                    caller = m.name + '+0x' + bt[i].sub(m.base).toString(16);
+                                    break;
+                                }
+                            }
+                        } catch (e) { caller = '<bt-err>' }
+                        var ret;
+                        try { ret = retval.toInt32() ? 1 : 0; } catch (e) { ret = '?'; }
+                        log('[ENT DIAG] fn=' + item.short + ' ret=' + ret + ' caller=' + caller + ' count=' + state.count);
+                    }
+                });
+                diag.hooks.push(item.short);
+                log('[ENT DIAG] attached (read-only) ' + item.short);
+            } catch (e) {
+                log('[ENT DIAG] attach fail ' + item.short + ': ' + e.message);
+            }
+        });
+        entDiagOk = diag.hooks.length > 0 ? 'diag' : null;
+        log('[ENT DIAG] installed, hooked=' + diag.hooks.length + '/5');
+    } catch (e) {
+        log('[ENT DIAG] install error: ' + e.message);
+    }
+}
+
+/* stage44 ENT DIAG2：只读原生诊断（getDomainFromUrl / Qt5NetworkKso::post / kcopilotentrylite 导出）。
+ * 绝不 retval.replace、绝不改参数、绝不改 URL；全部 try/catch 保护。 */
+function fmtEntBt(ctx, maxFrames) {
+    try {
+        var bt = Thread.backtrace(ctx, Backtracer.ACCURATE);
+        var out = [];
+        for (var i = 0; i < bt.length && out.length < (maxFrames || 4); i++) {
+            var m = Process.findModuleByAddress(bt[i]);
+            if (m) out.push(m.name + '+0x' + bt[i].sub(m.base).toString(16));
+        }
+        return out.length ? out.join(' <- ') : '<unknown>';
+    } catch (e) { return '<bt-err>'; }
+}
+
+function readQByteArrayLen(p) {
+    try {
+        if (!p || p.isNull()) return -1;
+        var d = p.readPointer();
+        if (d.isNull()) return -1;
+        var sz = d.add(4).readS32();
+        if (sz < 0 || sz > 64 * 1024 * 1024) return -1;
+        return sz;
+    } catch (e) { return -1; }
+}
+
+function readQByteArrayInfo(p, maxBytes) {
+    try {
+        if (!p || p.isNull()) return { len: -1, hex: '', preview: '' };
+        var d = p.readPointer();
+        if (d.isNull()) return { len: -1, hex: '', preview: '' };
+        var sz = d.add(4).readS32();
+        if (sz < 0 || sz > 64 * 1024 * 1024) return { len: -1, hex: '', preview: '' };
+        if (sz === 0) return { len: 0, hex: '', preview: '' };
+        var off = d.add(0x10).readS32();
+        if (off < 0x10 || off > 0x1000) return { len: sz, hex: '<bad-off>', preview: '' };
+        var n = Math.min(sz, maxBytes || 80);
+        var buf = d.add(off).readByteArray(n);
+        if (!buf) return { len: sz, hex: '<unreadable>', preview: '' };
+        var u8 = new Uint8Array(buf);
+        var hx = [];
+        var chars = [];
+        for (var i = 0; i < u8.length; i++) {
+            hx.push(('0' + u8[i].toString(16)).slice(-2));
+            chars.push((u8[i] >= 0x20 && u8[i] < 0x7f) ? String.fromCharCode(u8[i]) : '.');
+        }
+        return { len: sz, hex: hx.join(''), preview: chars.join('') };
+    } catch (e) { return { len: -1, hex: '<err>', preview: '' }; }
+}
+
+function findExportByNameOrSubstr(mod, exactName, substr) {
+    try {
+        var addr = mod.findExportByName(exactName);
+        if (addr) return addr;
+    } catch (e) {}
+    try {
+        var exps = mod.enumerateExports();
+        for (var i = 0; i < exps.length; i++) {
+            if (exps[i].name && exps[i].name.indexOf(substr) >= 0) return exps[i].address;
+        }
+    } catch (e) {}
+    return null;
+}
+
+function hexPreview(p, n) {
+    try {
+        if (!p || p.isNull()) return '<null>';
+        var buf = p.readByteArray(n || 64);
+        if (!buf) return '<unreadable>';
+        var u8 = new Uint8Array(buf);
+        var s = [];
+        for (var i = 0; i < u8.length; i++) s.push(('0' + u8[i].toString(16)).slice(-2));
+        return s.join('');
+    } catch (e) { return '<err:' + e.message + '>'; }
+}
+
+var _entDiag2Done = { gdUrl: false, qtPost: false, qtCreateReq: false, copilot: false, aesCbc: false };
+
+function installEntDiag2(KS) {
+    var hookedCount = 0;
+    try {
+        // 2a. ksolite!getDomainFromUrl (free fn returning QString: sret=a[0], in=a[1])
+        if (!_entDiag2Done.gdUrl && KS) {
+            try {
+                var gdUrlAddr = KS.findExportByName('?getDomainFromUrl@ksolite@@YA?AVQString@kso_qt@@AEBV23@@Z');
+                if (gdUrlAddr) {
+                    var gdState = { count: 0, logged: 0 };
+                    Interceptor.attach(gdUrlAddr, {
+                        onEnter: function (a) {
+                            this.__sret = a[0];
+                            this.__arg = readQStr(a[1]);
+                        },
+                        onLeave: function () {
+                            try {
+                                gdState.count++;
+                                if (gdState.logged < 30) {
+                                    gdState.logged++;
+                                    log('[ENT DIAG2] getDomainFromUrl in=' + JSON.stringify(this.__arg) + ' out=' + JSON.stringify(readQStr(this.__sret)) + ' count=' + gdState.count);
+                                }
+                            } catch (e) {}
+                        }
+                    });
+                    _entDiag2Done.gdUrl = true;
+                    hookedCount++;
+                    log('[ENT DIAG2] attached (read-only) ksolite!getDomainFromUrl');
+                }
+            } catch (e) { log('[ENT DIAG2] getDomainFromUrl attach fail: ' + e.message); }
+        }
+
+        // 2b. Qt5NetworkKso.dll!QNetworkAccessManager::post + createRequest (stage47: GET/POST/PUT/DELETE/CUSTOM)
+        if (!_entDiag2Done.qtPost || !_entDiag2Done.qtCreateReq) {
+            try {
+                var qtNet = Process.findModuleByName('Qt5NetworkKso.dll');
+                if (qtNet) {
+                    var reqUrlAddr = qtNet.findExportByName('?url@QNetworkRequest@kso_qt@@QEBA?AVQUrl@2@XZ');
+                    var qtCore = Process.findModuleByName('Qt5CoreKso.dll');
+                    var toStrAddr = qtCore ? qtCore.findExportByName('?toString@QUrl@kso_qt@@QEBA?AVQString@2@V?$QUrlTwoFlags@W4UrlFormattingOption@QUrl@kso_qt@@W4ComponentFormattingOption@23@@2@@Z') : null;
+                    var dtorQUrlAddr = qtCore ? qtCore.findExportByName('??1QUrl@kso_qt@@QEAA@XZ') : null;
+                    var dtorQStrAddr = qtCore ? qtCore.findExportByName('??1QString@kso_qt@@QEAA@XZ') : null;
+                    var fnReqUrl = reqUrlAddr ? new NativeFunction(reqUrlAddr, 'pointer', ['pointer', 'pointer']) : null;
+                    var fnToStr = toStrAddr ? new NativeFunction(toStrAddr, 'pointer', ['pointer', 'pointer', 'int']) : null;
+                    var fnDtorQUrl = dtorQUrlAddr ? new NativeFunction(dtorQUrlAddr, 'void', ['pointer']) : null;
+                    var fnDtorQStr = dtorQStrAddr ? new NativeFunction(dtorQStrAddr, 'void', ['pointer']) : null;
+
+                    var readReqUrlSafe = function (reqPtr) {
+                        if (!fnReqUrl || !fnToStr || !reqPtr || reqPtr.isNull()) return null;
+                        var qurlBuf = Memory.alloc(16);
+                        var qstrBuf = Memory.alloc(16);
+                        qurlBuf.writeU64(0); qurlBuf.add(8).writeU64(0);
+                        qstrBuf.writeU64(0); qstrBuf.add(8).writeU64(0);
+                        fnReqUrl(reqPtr, qurlBuf);
+                        fnToStr(qurlBuf, qstrBuf, 0);
+                        var s = readQStr(qstrBuf);
+                        if (fnDtorQStr) fnDtorQStr(qstrBuf);
+                        if (fnDtorQUrl) fnDtorQUrl(qurlBuf);
+                        return s;
+                    };
+
+                    if (!_entDiag2Done.qtPost) {
+                        var postAddr = qtNet.findExportByName('?post@QNetworkAccessManager@kso_qt@@QEAAPEAVQNetworkReply@2@AEBVQNetworkRequest@2@AEBVQByteArray@2@@Z');
+                        if (postAddr) {
+                            var qtState = { total: 0, logged: 0, urlFailed: false };
+                            Interceptor.attach(postAddr, {
+                                onEnter: function (a) {
+                                    try {
+                                        qtState.total++;
+                                        var reqPtr = a[1];
+                                        var bodyLen = readQByteArrayLen(a[2]);
+                                        var urlStr = null;
+                                        if (!qtState.urlFailed) {
+                                            try {
+                                                urlStr = readReqUrlSafe(reqPtr);
+                                            } catch (ue) {
+                                                qtState.urlFailed = true;
+                                                if (qtState.logged < 60) {
+                                                    qtState.logged++;
+                                                    log('[ENT DIAG2] QtPost url-read fallback err=' + ue.message + ' bodyLen=' + bodyLen + ' req64=' + hexPreview(reqPtr, 64) + ' bt=' + fmtEntBt(this.context, 5));
+                                                }
+                                                return;
+                                            }
+                                        }
+                                        if (urlStr !== null) {
+                                            if (urlStr.indexOf('/privilege_auth/') >= 0 || urlStr.indexOf('/can_use') >= 0 || urlStr.indexOf('/vas_user_credit/') >= 0 || urlStr.indexOf('127.0.0.1') >= 0) {
+                                                if (qtState.logged < 60) {
+                                                    qtState.logged++;
+                                                    var safeUrl = urlStr.replace(/\?.*$/, '');
+                                                    log('[ENT DIAG2] QtPost url=' + safeUrl + ' bodyLen=' + bodyLen + ' total=' + qtState.total + ' caller=' + fmtEntBt(this.context, 5));
+                                                }
+                                            } else if (qtState.total <= 5 && qtState.logged < 60) {
+                                                qtState.logged++;
+                                                var hostOnly = urlStr.replace(/\?.*$/, '').slice(0, 120);
+                                                log('[ENT DIAG2] QtPost other=' + hostOnly + ' bodyLen=' + bodyLen + ' total=' + qtState.total);
+                                            }
+                                        } else if (qtState.logged < 60) {
+                                            qtState.logged++;
+                                            log('[ENT DIAG2] QtPost raw bodyLen=' + bodyLen + ' total=' + qtState.total + ' req64=' + hexPreview(reqPtr, 64) + ' caller=' + fmtEntBt(this.context, 5));
+                                        }
+                                    } catch (e) {}
+                                }
+                            });
+                            _entDiag2Done.qtPost = true;
+                            hookedCount++;
+                            log('[ENT DIAG2] attached (read-only) Qt5NetworkKso!QNetworkAccessManager::post urlHelper=' + (!!(fnReqUrl && fnToStr)));
+                        }
+                    }
+
+                    if (!_entDiag2Done.qtCreateReq) {
+                        var crAddr = qtNet.findExportByName('?createRequest@QNetworkAccessManager@kso_qt@@MEAAPEAVQNetworkReply@2@W4Operation@12@AEBVQNetworkRequest@2@PEAVQIODevice@2@@Z');
+                        if (crAddr) {
+                            var opNames = { 1: 'HEAD', 2: 'GET', 3: 'PUT', 4: 'POST', 5: 'DELETE', 6: 'CUSTOM' };
+                            var crState = { total: 0, logged: 0, urlFailed: false };
+                            Interceptor.attach(crAddr, {
+                                onEnter: function (a) {
+                                    try {
+                                        crState.total++;
+                                        var op = a[1].toInt32();
+                                        var opName = opNames[op] || ('OP' + op);
+                                        var reqPtr = a[2];
+                                        var urlStr = null;
+                                        if (!crState.urlFailed) {
+                                            try { urlStr = readReqUrlSafe(reqPtr); } catch (ue) { crState.urlFailed = true; return; }
+                                        }
+                                        if (!urlStr) return;
+                                        var safeUrl = urlStr.replace(/\?.*$/, '');
+                                        var interesting = (
+                                            safeUrl.indexOf('127.0.0.1') >= 0 ||
+                                            safeUrl.indexOf('/office/v5/ai/') >= 0 ||
+                                            safeUrl.indexOf('/api/v2/') >= 0 ||
+                                            safeUrl.indexOf('/privilege_auth/') >= 0 ||
+                                            safeUrl.indexOf('/uploads') >= 0 ||
+                                            safeUrl.indexOf('/file/upload') >= 0 ||
+                                            safeUrl.indexOf('/sc/v2/') >= 0 ||
+                                            safeUrl.indexOf('ai') >= 0 ||
+                                            safeUrl.indexOf('upload') >= 0 ||
+                                            safeUrl.indexOf('drive') >= 0
+                                        );
+                                        if (interesting && crState.logged < 120) {
+                                            crState.logged++;
+                                            log('[ENT DIAG2] QtReq method=' + opName + ' url=' + safeUrl.slice(0, 180) + ' total=' + crState.total + ' caller=' + fmtEntBt(this.context, 5));
+                                        }
+                                    } catch (e) {}
+                                }
+                            });
+                            _entDiag2Done.qtCreateReq = true;
+                            hookedCount++;
+                            log('[ENT DIAG2] attached (read-only) Qt5NetworkKso!QNetworkAccessManager::createRequest');
+                        }
+                    }
+                }
+            } catch (e) { log('[ENT DIAG2] QtPost/createRequest attach fail: ' + e.message); }
+        }
+
+        // 2d. stage47 A1: ksolite.dll!KAesEncrypt::aesEncryptCBCMode & aesDecryptCBCMode (read-only)
+        if (!_entDiag2Done.aesCbc && KS) {
+            try {
+                var encAddr = findExportByNameOrSubstr(
+                    KS,
+                    '?aesEncryptCBCMode@KAesEncrypt@@SA_NAEBVQByteArray@kso_qt@@00AEAVQString@3@@Z',
+                    'aesEncryptCBCMode@KAesEncrypt'
+                );
+                var decAddr = findExportByNameOrSubstr(
+                    KS,
+                    '?aesDecryptCBCMode@KAesEncrypt@@SA_NAEBVQByteArray@kso_qt@@0AEBVQString@3@AEAV23@@Z',
+                    'aesDecryptCBCMode@KAesEncrypt'
+                );
+                var aesHooked = 0;
+                if (encAddr) {
+                    var encSt = { count: 0 };
+                    Interceptor.attach(encAddr, {
+                        onEnter: function (a) {
+                            try {
+                                encSt.count++;
+                                this.__log = encSt.count <= 10;
+                                if (!this.__log) return;
+                                this.__idx = encSt.count;
+                                this.__key = readQByteArrayInfo(a[0], 64);
+                                this.__iv = readQByteArrayInfo(a[1], 64);
+                                this.__plain = readQByteArrayInfo(a[2], 80);
+                                this.__outPtr = a[3];
+                                this.__bt = fmtEntBt(this.context, 4);
+                            } catch (e) {}
+                        },
+                        onLeave: function (retval) {
+                            try {
+                                if (!this.__log) return;
+                                var outStr = readQStr(this.__outPtr) || '';
+                                log('[ENT DIAG2] KAesEncrypt::aesEncryptCBCMode #' + this.__idx +
+                                    ' ret=' + (retval.toInt32() ? 1 : 0) +
+                                    ' keyLen=' + this.__key.len + ' keyHex=' + this.__key.hex +
+                                    ' ivLen=' + this.__iv.len + ' ivHex=' + this.__iv.hex +
+                                    ' plainLen=' + this.__plain.len + ' plain80=' + JSON.stringify(this.__plain.preview) +
+                                    ' outLen=' + outStr.length + ' out80=' + JSON.stringify(outStr.slice(0, 80)) +
+                                    ' caller=' + this.__bt);
+                            } catch (e) {}
+                        }
+                    });
+                    aesHooked++;
+                    log('[ENT DIAG2] attached (read-only) ksolite!KAesEncrypt::aesEncryptCBCMode');
+                }
+                if (decAddr) {
+                    var decSt = { count: 0 };
+                    Interceptor.attach(decAddr, {
+                        onEnter: function (a) {
+                            try {
+                                decSt.count++;
+                                this.__log = decSt.count <= 10;
+                                if (!this.__log) return;
+                                this.__idx = decSt.count;
+                                this.__key = readQByteArrayInfo(a[0], 64);
+                                this.__iv = readQByteArrayInfo(a[1], 64);
+                                this.__inStr = readQStr(a[2]) || '';
+                                this.__outPtr = a[3];
+                                this.__bt = fmtEntBt(this.context, 4);
+                            } catch (e) {}
+                        },
+                        onLeave: function (retval) {
+                            try {
+                                if (!this.__log) return;
+                                var outInfo = readQByteArrayInfo(this.__outPtr, 120);
+                                log('[ENT DIAG2] KAesEncrypt::aesDecryptCBCMode #' + this.__idx +
+                                    ' ret=' + (retval.toInt32() ? 1 : 0) +
+                                    ' keyLen=' + this.__key.len + ' keyHex=' + this.__key.hex +
+                                    ' ivLen=' + this.__iv.len + ' ivHex=' + this.__iv.hex +
+                                    ' inLen=' + this.__inStr.length + ' in80=' + JSON.stringify(this.__inStr.slice(0, 80)) +
+                                    ' outLen=' + outInfo.len + ' out120=' + JSON.stringify(outInfo.preview) +
+                                    ' caller=' + this.__bt);
+                            } catch (e) {}
+                        }
+                    });
+                    aesHooked++;
+                    log('[ENT DIAG2] attached (read-only) ksolite!KAesEncrypt::aesDecryptCBCMode');
+                }
+                if (aesHooked > 0) {
+                    _entDiag2Done.aesCbc = true;
+                    hookedCount++;
+                }
+            } catch (e) { log('[ENT DIAG2] KAesEncrypt attach fail: ' + e.message); }
+        }
+
+        // 2e. stage47 read-only logger probe: ksolite!KxLoggerLite::writeInfo (filtered, no secrets)
+        if (!_entDiag2Done.kxLog && KS) {
+            try {
+                var logAddr = findExportByNameOrSubstr(
+                    KS,
+                    '?writeInfo@KxLoggerLite@@SAXAEBV?$basic_string@_WU?$char_traits@_W@std@@V?$allocator@_W@2@@std@@0@Z',
+                    'writeInfo@KxLoggerLite'
+                );
+                if (logAddr) {
+                    var readStdWStr = function (p) {
+                        if (!p || p.isNull()) return '';
+                        try {
+                            var len = p.add(16).readU64().toNumber();
+                            var cap = p.add(24).readU64().toNumber();
+                            if (len <= 0 || len > 4000 || cap < len) return '';
+                            var buf = cap >= 8 ? p.readPointer() : p;
+                            if (!buf || buf.isNull()) return '';
+                            return buf.readUtf16String(Math.min(len, 300)) || '';
+                        } catch (e) { return ''; }
+                    };
+                    var logSt = { logged: 0 };
+                    Interceptor.attach(logAddr, {
+                        onEnter: function (a) {
+                            try {
+                                if (logSt.logged >= 80) return;
+                                var tag = readStdWStr(a[0]);
+                                var msg = readStdWStr(a[1]);
+                                var combined = tag + ' ' + msg;
+                                if (!/(KSessionManager|KAiChatClient|KAIRSAManager|KPdf|KEtWpsFormula|decrypt|parseSession|upload|formula|summary)/i.test(combined)) return;
+                                if (/(wps_sid|cookie|authorization|x-pop-token|password|secret)/i.test(combined)) return;
+                                logSt.logged++;
+                                log('[ENT DIAG2] KxLog [' + tag.slice(0, 40) + '] ' + msg.slice(0, 240));
+                            } catch (e) {}
+                        }
+                    });
+                    _entDiag2Done.kxLog = true;
+                    hookedCount++;
+                    log('[ENT DIAG2] attached (read-only) ksolite!KxLoggerLite::writeInfo');
+                }
+            } catch (e) { log('[ENT DIAG2] KxLoggerLite attach fail: ' + e.message); }
+        }
+
+        // 2c. kcopilotentrylite.dll exports
+        if (!_entDiag2Done.copilot) {
+            try {
+                var kc = Process.findModuleByName('kcopilotentrylite.dll');
+                if (kc) {
+                    log('[ENT DIAG2] kcopilotentrylite.dll loaded in pid=' + Process.id + ' base=' + kc.base);
+                    var kcHooked = 0;
+                    ['GetCopilotNInOne', 'InitCopilotEntry', 'getCopilotEntryObject'].forEach(function (name) {
+                        try {
+                            var fnAddr = kc.findExportByName(name);
+                            if (!fnAddr) return;
+                            var st = { count: 0, logged: 0 };
+                            Interceptor.attach(fnAddr, {
+                                onEnter: function () {
+                                    st.count++;
+                                    if (st.logged < 10) {
+                                        st.logged++;
+                                        log('[ENT DIAG2] kcopilotentrylite!' + name + ' count=' + st.count + ' caller=' + fmtEntBt(this.context, 4));
+                                    }
+                                }
+                            });
+                            kcHooked++;
+                            log('[ENT DIAG2] attached (read-only) kcopilotentrylite!' + name);
+                        } catch (e) { log('[ENT DIAG2] kcopilotentrylite!' + name + ' attach fail: ' + e.message); }
+                    });
+                    _entDiag2Done.copilot = true;
+                    if (kcHooked > 0) hookedCount++;
+                }
+            } catch (e) { log('[ENT DIAG2] kcopilotentrylite attach fail: ' + e.message); }
+        }
+
+        if (_entDiag2Done.gdUrl || _entDiag2Done.qtPost || _entDiag2Done.qtCreateReq || _entDiag2Done.copilot || _entDiag2Done.aesCbc) {
+            entDiag2Ok = 'diag';
+        }
+        log('[ENT DIAG2] pass done hooked=' + hookedCount + ' gdUrl=' + _entDiag2Done.gdUrl + ' qtPost=' + _entDiag2Done.qtPost + ' qtCreateReq=' + _entDiag2Done.qtCreateReq + ' aesCbc=' + _entDiag2Done.aesCbc + ' copilot=' + _entDiag2Done.copilot);
+    } catch (e) {
+        log('[ENT DIAG2] install error: ' + e.message);
+    }
+}
 
 function log(m) { send({ type: 'log', msg: String(m) }); }
 
@@ -193,8 +661,11 @@ function safeRewrite(sret, newStr) {
 /* ---------------- 安装 ---------------- */
 var hitCount = 0;
 var logCount = 0;
+var entPassthruLogCount = 0;
 var installed = false;
 var selfcheck = null;
+var entDiagOk = null; // stage42：'diag'=已挂只读探针；null=未启用/全部失败
+var entDiag2Ok = null; // stage44：'diag'=已挂 ENT DIAG2 只读探针；null=未启用/模块未加载
 var p0Polluted = { account: false, drivekdocscn: false };
 
 function install() {
@@ -213,6 +684,30 @@ function install() {
         onEnter: function (a) {
             this.sret = a[1];          // 实测 sret
             this.svc = readQStr(a[2]); // 实测 const QString& svc
+            this.retMod = '';
+            this.retOff = '';
+            if (this.svc && SCOPED_REWRITE_SERVICES[this.svc] === 1) {
+                try {
+                    if (this.returnAddress) {
+                        var rm = Process.findModuleByAddress(this.returnAddress);
+                        if (rm) {
+                            this.retMod = String(rm.name).toLowerCase();
+                            this.retOff = this.returnAddress.sub(rm.base).toString(16);
+                        }
+                    }
+                    if (!this.retMod || this.retMod === 'ksolite.dll') {
+                        var bt = Thread.backtrace(this.context, Backtracer.ACCURATE);
+                        for (var bi = 0; bi < bt.length; bi++) {
+                            var bm = Process.findModuleByAddress(bt[bi]);
+                            if (bm && String(bm.name).toLowerCase() !== 'ksolite.dll') {
+                                this.retMod = String(bm.name).toLowerCase();
+                                this.retOff = bt[bi].sub(bm.base).toString(16);
+                                break;
+                            }
+                        }
+                    }
+                } catch (e) {}
+            }
         },
         onLeave: function () {
             try {
@@ -225,12 +720,25 @@ function install() {
                     } else {
                         log('[P0 REWRITE-FAIL] ' + svc + ' 改写失败，保留原值（回退官方链路）');
                     }
+                } else if (ENT_REWRITE && svc && SCOPED_REWRITE_SERVICES[svc] === 1 && this.retMod === SCOPED_REWRITE_CALLER) {
+                    var entHow = safeRewrite(this.sret, GATEWAY);
+                    if (entHow) {
+                        hitCount++;
+                        log('[P0 ENT REWRITE] ' + svc + ' -> ' + GATEWAY + ' caller=' + this.retMod + '+0x' + this.retOff + ' (' + entHow + ', hit=' + hitCount + ')');
+                    } else {
+                        log('[P0 ENT REWRITE-FAIL] ' + svc + ' caller=' + this.retMod + '+0x' + this.retOff + ' 保留原值');
+                    }
                 } else if (svc === 'account' || svc === 'drivekdocscn') {
                     /* 污染守卫：这两个服务的返回值绝不能是网关 */
                     var val = readQStr(this.sret) || '';
                     if (val.indexOf('127.0.0.1') >= 0 || val.indexOf(GATEWAY) === 0) {
                         p0Polluted[svc] = true;
                         log('[P0 POLLUTION] ' + svc + ' resolved to ' + GATEWAY + ' (must never happen)');
+                    }
+                } else if (svc && SCOPED_REWRITE_SERVICES[svc] === 1) {
+                    entPassthruLogCount++;
+                    if (entPassthruLogCount <= 20) {
+                        log('[P0 ent-passthru] ' + svc + ' caller=' + (this.retMod || '<unknown>') + '+0x' + (this.retOff || '0'));
                     }
                 } else {
                     logCount++;
@@ -313,6 +821,23 @@ function install() {
             log('P2c skipped (ksolitejsapi.dll not loaded)');
         }
     } catch (e) { log('hook 0x33d40 fail: ' + e.message); p2cok = false; }
+
+    /* stage42/44 ENT DIAG：只读诊断（不改 WPS 行为；安装在 ksolite 就绪后的 install() 内部） */
+    if (ENT_DIAG) installEntDiag(KS);
+    if (ENT_DIAG2) {
+        installEntDiag2(KS);
+        if (!_entDiag2Done.qtPost || !_entDiag2Done.copilot) {
+            var d2Tries = 0;
+            var d2Timer = setInterval(function () {
+                d2Tries++;
+                try {
+                    if (!_entDiag2Done.qtPost || !_entDiag2Done.copilot) installEntDiag2(KS);
+                } catch (e) {}
+                if ((_entDiag2Done.qtPost && _entDiag2Done.copilot) || d2Tries >= 10) clearInterval(d2Timer);
+            }, 2000);
+        }
+    }
+
     setInterval(function () {
         try { if (p2.seen) log('[P2 summary] hits=' + p2.hits + ' polluted=' + p2.polluted + ' blocked=' + p2.blocked + ' seen=' + p2.seen + ' telemetry=' + p2.telemetry); } catch (e) {}
     }, 60000);
@@ -330,7 +855,10 @@ function install() {
         'ksolite!KxJSApiNetworkHandler::httpRequest (telemetry)': genericOk,
         'kbasewebapi+0x76cb0 (P2b telemetry)': p2bok === null ? 'n/a' : p2bok,
         'ksolitejsapi+0x33d40 (P2c telemetry)': p2cok === null ? 'n/a' : p2cok,
-        'ucrtbase!malloc (QString alloc)': !!mallocFn
+        'ucrtbase!malloc (QString alloc)': !!mallocFn,
+        'ent-diag probes (stage42, read-only)': ENT_DIAG ? (entDiagOk === 'diag' ? 'diag' : true) : 'off',
+        'ent-diag2 probes (stage44, read-only)': ENT_DIAG2 ? (entDiag2Ok === 'diag' ? 'diag' : 'n/a') : 'off',
+        'ent personalaibus rewrite (stage45)': ENT_REWRITE ? (p0ok ? true : false) : 'off'
       },
       accountPolluted: false,
       drivekdocscnPolluted: false

@@ -47,6 +47,7 @@ EXIT_LOG = os.path.join(HERE, 'hook_runner.exit.log')
 PID_FILE = os.path.join(HERE, 'hook.pid')
 DEFAULT_STOP_FILE = os.path.join(HERE, 'hook.stop')
 SELFCHECK_PATH = os.path.join(HERE, 'selfcheck.json')
+TARGETS = {'wps.exe', 'et.exe', 'wpspdf.exe', 'wpp.exe'}
 MAX_LOG_BYTES = 2 * 1024 * 1024
 MAX_LOG_KEEP = 3
 MAX_STALE_PIDS = 50
@@ -113,11 +114,19 @@ def write_selfcheck():
                 merged[k] = 'n/a'   # 没有任何存活挂接进程：无法判定
                 continue
             vals = [selfchecks[pid].get(k) for pid in selfchecks]
-            hit = any(v is True or (isinstance(v, int) and not isinstance(v, bool) and v > 0) for v in vals)
-            if hit:
-                merged[k] = True
-            elif all(v == 'n/a' or v is None for v in vals):
+            non_na = [v for v in vals if v is not None and v != 'n/a']
+            if not non_na:
                 merged[k] = 'n/a'
+            elif any(v is False for v in non_na):
+                merged[k] = False
+            elif any(v is True or (isinstance(v, int) and not isinstance(v, bool) and v > 0) for v in non_na):
+                merged[k] = True
+            elif all(v == 'diag' for v in non_na):
+                merged[k] = 'diag'  # stage42/44：只读权益诊断探针已挂（合法态，不算失败）
+            elif all(v == 'off' for v in non_na):
+                merged[k] = 'off'   # stage42/44：诊断开关关闭（合法态，不算失败）
+            elif any(v == 'diag' for v in non_na) and all(v in ('diag', 'off') for v in non_na):
+                merged[k] = 'diag'
             else:
                 merged[k] = False
         payload = {
@@ -299,8 +308,14 @@ def main():
     ap.add_argument('--p2-selftest', action='store_true', help='隔离构造一条非白名单 URL，验证 blocked 计数')
     ap.add_argument('--no-shim', action='store_true',
                     help='stage32 归因实验：不安装 stage31 主世界 fetch shim（也可用 DSH_SHIM_DISABLE=1）')
+    ap.add_argument('--ent-diag', action='store_true',
+                    help='stage42/44 只读权益诊断：对 ksolite 5 个权益导出及 ENT DIAG2 探针做只读 attach（也可用 DSH_ENT_DIAG=1）')
+    ap.add_argument('--ent-diag2', action='store_true',
+                    help='stage44 只读权益诊断2：仅启用 getDomainFromUrl/QtPost/kcopilotentrylite 探针（也可用 DSH_ENT_DIAG2=1）')
+    ap.add_argument('--no-ent-rewrite', action='store_true',
+                    help='stage45：关闭 P0 personalaibus 调用方限定改写（也可用 DSH_ENT_REWRITE=0）')
     ap.add_argument('--idle-exit-seconds', type=int, default=60,
-                    help='stage34：连续无存活 wps.exe 达到该秒数后优雅退出交由 watchdog 待机（默认 60；0 表示禁用）')
+                    help='stage34/44：连续无存活 WPS 进程(wps/et/wpspdf/wpp)达到该秒数后优雅退出交由 watchdog 待机（默认 60；0 表示禁用）')
     args = ap.parse_args()
 
     with open(JS, 'r', encoding='utf-8') as f:
@@ -313,8 +328,17 @@ def main():
     source = source.replace('/*__P2_SELFTEST__*/ false /*__END__*/',
                             '/*__P2_SELFTEST__*/ %s /*__END__*/' % ('true' if args.p2_selftest else 'false'))
     shim_enabled = not (args.no_shim or os.environ.get('DSH_SHIM_DISABLE') == '1')
+    ent_rewrite = not (args.no_ent_rewrite or os.environ.get('DSH_ENT_REWRITE') == '0')
+    ent_diag = bool(args.ent_diag or os.environ.get('DSH_ENT_DIAG') == '1')
+    ent_diag2 = bool(ent_diag or args.ent_diag2 or os.environ.get('DSH_ENT_DIAG2') == '1')
     source = source.replace('/*__SHIM_ENABLED__*/ true /*__END__*/',
                             '/*__SHIM_ENABLED__*/ %s /*__END__*/' % ('true' if shim_enabled else 'false'))
+    source = source.replace('/*__ENT_REWRITE__*/ true /*__END__*/',
+                            '/*__ENT_REWRITE__*/ %s /*__END__*/' % ('true' if ent_rewrite else 'false'))
+    source = source.replace('/*__ENT_DIAG__*/ false /*__END__*/',
+                            '/*__ENT_DIAG__*/ %s /*__END__*/' % ('true' if ent_diag else 'false'))
+    source = source.replace('/*__ENT_DIAG2__*/ false /*__END__*/',
+                            '/*__ENT_DIAG2__*/ %s /*__END__*/' % ('true' if ent_diag2 else 'false'))
 
     dev = frida.get_local_device()
     attached = {}
@@ -327,7 +351,7 @@ def main():
     def wps_pids():
         nonlocal enum_failures
         try:
-            pids = {p.pid for p in dev.enumerate_processes() if p.name.lower() == 'wps.exe'}
+            pids = {p.pid for p in dev.enumerate_processes() if p.name.lower() in TARGETS}
             enum_failures = 0
             return pids
         except Exception as e:  # frida 瞬时错误（设备忙 / 目标退出竞态）不应杀死 runner
@@ -370,14 +394,19 @@ def main():
                     pass
         return on_message
 
-    print('[wps_ai_hook] stage24 启动：P0=getDomainUrl(sret=a[1], 精确白名单) P1=%s shim=%s idle_exit=%s pid=%d'
+    print('[wps_ai_hook] stage24 启动：P0=getDomainUrl(sret=a[1], 精确白名单) P1=%s shim=%s ent_rewrite=%s idle_exit=%s pid=%d'
           % ('off' if args.no_p1 else 'on', 'on' if shim_enabled else 'OFF',
+             'on' if ent_rewrite else 'OFF',
              ('%ds' % args.idle_exit_seconds) if args.idle_exit_seconds > 0 else 'off', os.getpid()), flush=True)
+    if ent_diag:
+        print('[wps_ai_hook] stage42 ENT DIAG=ON: read-only privilege probes on ksolite exports (no retval/param mutation)', flush=True)
+    if ent_diag2:
+        print('[wps_ai_hook] stage44 ENT DIAG2=ON: read-only probes on getDomainFromUrl/QtPost/kcopilotentrylite (no retval/param mutation)', flush=True)
     if args.idle_exit_seconds > 0:
-        print('[wps_ai_hook] 等待 wps.exe（含生成 webview 临时进程）… 连续 %ds 无 WPS 将优雅退出交由 watchdog 待机'
+        print('[wps_ai_hook] 等待 WPS 进程（wps.exe/et.exe/wpspdf.exe/wpp.exe，含生成 webview）… 连续 %ds 无 WPS 将优雅退出交由 watchdog 待机'
               % args.idle_exit_seconds, flush=True)
     else:
-        print('[wps_ai_hook] 等待 wps.exe（含生成 webview 临时进程）… 无目标时持续等待，不会退出', flush=True)
+        print('[wps_ai_hook] 等待 WPS 进程（wps.exe/et.exe/wpspdf.exe/wpp.exe，含生成 webview）… 无目标时持续等待，不会退出', flush=True)
     register_pid()
     print('[wps_ai_hook] watchdog check: %s' % ensure_watchdog(), flush=True)
     last_wd_check = time.time()
@@ -403,10 +432,10 @@ def main():
                     no_wps_since = now
                 elif args.idle_exit_seconds > 0 and (now - no_wps_since) >= args.idle_exit_seconds:
                     idle_elapsed = now - no_wps_since
-                    print('[wps_ai_hook] 连续 %.1fs 无存活 wps.exe（>= idle-exit-seconds=%d），优雅退出交由 watchdog 待机'
+                    print('[wps_ai_hook] 连续 %.1fs 无存活 WPS 进程(wps/et/wpspdf/wpp)（>= idle-exit-seconds=%d），优雅退出交由 watchdog 待机'
                           % (idle_elapsed, args.idle_exit_seconds), flush=True)
                     exited_by = 'idle-no-wps'
-                    write_exit('idle-no-wps (no live wps.exe for %.1fs >= %ds)'
+                    write_exit('idle-no-wps (no live wps/et/wpspdf/wpp for %.1fs >= %ds)'
                                % (idle_elapsed, args.idle_exit_seconds))
                     break
             else:
@@ -417,7 +446,7 @@ def main():
             if not pids:
                 now = time.time()
                 if not announced_no_target or (now - last_wait_print) > 30:
-                    print('[wps_ai_hook] 当前没有 wps.exe 运行 —— 请打开 WPS（打开任意文档/AI 面板）。'
+                    print('[wps_ai_hook] 当前没有 WPS 进程（wps/et/wpspdf/wpp）运行 —— 请打开 WPS（打开任意文档/表格/演示/PDF）。'
                           '持续等待中…', flush=True)
                     announced_no_target = True
                     last_wait_print = now

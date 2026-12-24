@@ -8,9 +8,134 @@
 //   - /office/v5/ai/insights/summarizer/summarize（PDF AI 悬浮框总结，SSE/JSON，stream_status="reply"->"done"）
 //   - /office/v5/ai/aigc/completions/compose/kdocs-pdf/*（PDF 划词/写作/翻译/解释/改写，SSE/JSON）
 //   - /office/v5/ai/aigc/completions/correct & /office/v5/ai/aigc/completions/correct/wps_pdf/*（PDF 校对/智能检索）
-//   - /office/v5/ai/ext/config/function_list（PDF AI 悬浮框功能列表兼容桩）
+//   - /office/v5/ai/ext/config/function_list（stage42 起由 gateway\entitlement-stub.mjs 统一接管，本模块不再响应）
 //   - /office/v5/ai/ext/file/{info, uploads, uploads/parts, uploads/complete, uploads/cancel}（云端文件上传/向量索引兼容降级）
 //   - /office/v5/ai/generator/document/format & /office/v5/ai/generator/document/quote/{check, gen, query}（书签/文献引用）
+
+import { execFile } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+const PDF_UPLOAD_DIR = process.env.DSH_PDF_UPLOAD_DIR || resolve(dirname(fileURLToPath(import.meta.url)), "..", ".cache", "pdf-uploads");
+const recentPdfUploads = [];
+
+function recordPdfUpload(entry) {
+  recentPdfUploads.unshift(entry);
+  if (recentPdfUploads.length > 24) recentPdfUploads.length = 24;
+}
+
+function getLatestUploadedPdfText(maxAgeMs = 5 * 60 * 1000) {
+  const now = Date.now();
+  const matched = recentPdfUploads
+    .filter((item) => now - item.at <= maxAgeMs && item.text && item.text.trim())
+    .slice(0, 12)
+    .reverse();
+  if (!matched.length) return "";
+  return matched.map((it) => it.text.trim()).join("\n\n").slice(0, 12000);
+}
+
+async function extractTextFromImageWinOcr(filePath) {
+  if (process.platform !== "win32" || process.env.DSH_PDF_LOCAL_OCR === "0") return "";
+  const safePath = String(filePath || "").replace(/'/g, "''");
+  if (!safePath) return "";
+  const ps = [
+    "$ErrorActionPreference='Stop'",
+    "Add-Type -AssemblyName System.Runtime.WindowsRuntime",
+    "$m=([System.WindowsRuntimeSystemExtensions].GetMethods()|Where-Object{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'})[0]",
+    "function Aw($op,$t){$x=$m.MakeGenericMethod($t).Invoke($null,@($op));$x.Wait(-1)|Out-Null;$x.Result}",
+    "[Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]|Out-Null",
+    "[Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime]|Out-Null",
+    "[Windows.Media.Ocr.OcrEngine,Windows.Media.Ocr,ContentType=WindowsRuntime]|Out-Null",
+    "[Windows.Globalization.Language,Windows.Globalization,ContentType=WindowsRuntime]|Out-Null",
+    `$sf=Aw ([Windows.Storage.StorageFile]::GetFileFromPathAsync('${safePath}')) ([Windows.Storage.StorageFile])`,
+    "$st=Aw ($sf.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])",
+    "$dc=Aw ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($st)) ([Windows.Graphics.Imaging.BitmapDecoder])",
+    "$bm=Aw ($dc.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])",
+    "$out=@{}",
+    "foreach($tag in @('zh-Hans-CN','en-US')){try{$e=[Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new($tag));if($e){$r=Aw ($e.RecognizeAsync($bm)) ([Windows.Media.Ocr.OcrResult]);$out[$tag]=$r.Text}}catch{}}",
+    "ConvertTo-Json $out -Compress"
+  ].join("; ");
+  try {
+    const { stdout } = await execFileAsync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", ps],
+      { timeout: 8000, windowsHide: true, maxBuffer: 1024 * 1024 }
+    );
+    const parsed = JSON.parse(String(stdout || "{}").trim() || "{}");
+    const zh = String(parsed["zh-Hans-CN"] || "").trim();
+    const en = String(parsed["en-US"] || "").trim();
+    if (!zh) return en.slice(0, 12000);
+    if (!en) return zh.slice(0, 12000);
+    const asciiWordsEn = (en.match(/[A-Za-z]{3,}/g) || []).length;
+    const cjkCharsZh = (zh.match(/[\u4e00-\u9fff]/g) || []).length;
+    const nonSpaceZh = zh.replace(/\s+/g, "").length || 1;
+    // 若英文可读词较多且中文结果中汉字占比偏低，说明页面为英文，选用 en-US 避免中文误识别
+    if (asciiWordsEn >= 6 && cjkCharsZh / nonSpaceZh < 0.35) {
+      return en.slice(0, 12000);
+    }
+    return zh.slice(0, 12000);
+  } catch {
+    return "";
+  }
+}
+
+function extractTextFromJsonNode(node, out) {
+  if (!node || out.length > 600) return;
+  if (typeof node === "string") {
+    const s = node.trim();
+    if (s && s.length >= 2 && !/^[0-9a-f-]{16,}$/i.test(s)) out.push(s);
+    return;
+  }
+  if (Array.isArray(node)) {
+    for (const it of node) extractTextFromJsonNode(it, out);
+    return;
+  }
+  if (typeof node === "object") {
+    for (const k of ["title", "text", "content", "paragraph", "paragraphs", "sentences", "rows", "cells", "pages", "blocks", "items", "data"]) {
+      if (Object.prototype.hasOwnProperty.call(node, k)) {
+        extractTextFromJsonNode(node[k], out);
+      }
+    }
+  }
+}
+
+function extractTextFromUploadedPayload(buf, contentType) {
+  const ct = String(contentType || "").toLowerCase();
+  if (ct.startsWith("image/")) return "";
+  const head = buf.subarray(0, 8).toString("latin1");
+  if (head.startsWith("\x89PNG") || head.startsWith("\xff\xd8\xff") || head.startsWith("GIF8")) return "";
+  const asText = buf.toString("utf8");
+  const trimmed = asText.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      const out = [];
+      extractTextFromJsonNode(parsed, out);
+      if (out.length) return out.join("\n").slice(0, 12000);
+    } catch { /* ignore */ }
+  }
+  if (head.startsWith("%PDF-")) {
+    const latin = buf.toString("latin1");
+    const parts = [];
+    for (const m of latin.matchAll(/\(([^()\\]{2,300})\)\s*Tj/g)) {
+      parts.push(m[1]);
+    }
+    return parts.join(" ").slice(0, 12000);
+  }
+  if (ct.includes("text/") || ct.includes("json")) {
+    return trimmed.slice(0, 12000);
+  }
+  return "";
+}
+
+async function readRawBuffer(req) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  return Buffer.concat(chunks);
+}
 
 export function isPdfAiPath(pathname) {
   return (
@@ -18,10 +143,11 @@ export function isPdfAiPath(pathname) {
     pathname.startsWith("/office/v5/ai/aigc/completions/compose/kdocs-pdf/") ||
     pathname === "/office/v5/ai/aigc/completions/correct" ||
     pathname.startsWith("/office/v5/ai/aigc/completions/correct/") ||
-    pathname === "/office/v5/ai/ext/config/function_list" ||
     pathname.startsWith("/office/v5/ai/ext/file/") ||
     pathname === "/office/v5/ai/generator/document/format" ||
-    pathname.startsWith("/office/v5/ai/generator/document/quote/")
+    pathname === "/office/v5/ai/generator/document/upload_url_batch" ||
+    pathname.startsWith("/office/v5/ai/generator/document/quote/") ||
+    pathname.startsWith("/local/pdf-upload/")
   );
 }
 
@@ -131,6 +257,37 @@ function extractPdfContext(body) {
     }
   }
 
+  const pushTextCandidate = (val) => {
+    if (!val) return;
+    let raw = "";
+    if (typeof val === "string") {
+      raw = val;
+    } else if (typeof val === "object" && !Array.isArray(val)) {
+      raw =
+        (typeof val.text === "string" ? val.text : "") ||
+        (typeof val.content === "string" ? val.content : "") ||
+        (typeof val.text_content === "string" ? val.text_content : "") ||
+        (typeof val.selected_text === "string" ? val.selected_text : "");
+    }
+    const trimmed = String(raw || "").trim();
+    if (trimmed && !looksLikeOpaqueFileId(trimmed)) {
+      refTexts.push(trimmed);
+    }
+  };
+
+  // stage46：提取 context_info / quote / 划选文本作为可用正文文本，避免本地文件已有正文仍被误判为云端纯 file_id 降级
+  pushTextCandidate(body?.context_info);
+  pushTextCandidate(si?.context_info);
+  pushTextCandidate(body?.quote_text);
+  pushTextCandidate(body?.quote);
+  pushTextCandidate(si?.quote_text);
+  pushTextCandidate(si?.quote);
+  pushTextCandidate(body?.selected_text);
+  pushTextCandidate(body?.selection_text);
+  pushTextCandidate(body?.select_content);
+  pushTextCandidate(si?.selected_text);
+  pushTextCandidate(si?.selection_text);
+
   const driveIds = Array.isArray(body?.drive_info?.file_ids)
     ? body.drive_info.file_ids.filter(Boolean)
     : [];
@@ -198,8 +355,8 @@ function detectPdfTaskRole(pathname, systemPromptType) {
   if (lower.includes("explain") || lower.includes("jieshi")) {
     return "你是 WPS PDF 阅读解释助手。请用通俗清晰的中文解释用户选中的 PDF 概念、段落或专业术语。";
   }
-  if (lower.includes("summar") || lower.includes("zongjie") || lower.includes("abstract")) {
-    return "你是 WPS PDF 文档总结助手。请基于提供的 PDF 文本提炼结构清晰的核心要点、关键结论与行动项。";
+  if (lower.includes("summar") || lower.includes("summer") || lower.includes("zongjie") || lower.includes("abstract")) {
+    return "你是 WPS PDF 文档总结助手。请基于提供的 PDF 文本提炼结构清晰的核心要点、关键结论与行动项，直接用中文输出摘要。";
   }
   if (lower.includes("correct") || lower.includes("proof")) {
     return "你是 WPS PDF 文本校对与检索助手。请准确识别文本中的问题或按要求完成语义检索与纠错。";
@@ -241,15 +398,44 @@ function buildInsightsSseFrames(sessionId, msgId, reply, modelName, extra = {}) 
 }
 
 export async function handlePdfAi(req, res, pathname, deps) {
+  /* ---------- 0. 本地 PDF 上传端点（PUT/POST /local/pdf-upload/<key>） ---------- */
+  if (pathname.startsWith("/local/pdf-upload/")) {
+    const key = pathname.slice("/local/pdf-upload/".length).replace(/[^a-zA-Z0-9._-]/g, "_") || `up-${Date.now()}`;
+    const buf = await readRawBuffer(req);
+    const ct = String(req.headers["content-type"] || "application/octet-stream");
+    let savedPath = "";
+    try {
+      await mkdir(PDF_UPLOAD_DIR, { recursive: true });
+      savedPath = join(PDF_UPLOAD_DIR, `${key}.dat`);
+      await writeFile(savedPath, buf);
+    } catch { /* ignore disk error */ }
+    let extracted = extractTextFromUploadedPayload(buf, ct);
+    const head = buf.subarray(0, 8).toString("latin1");
+    const isImage = ct.toLowerCase().startsWith("image/") || head.startsWith("\x89PNG") || head.startsWith("\xff\xd8\xff") || head.startsWith("GIF8");
+    if (!extracted && isImage && savedPath) {
+      extracted = await extractTextFromImageWinOcr(savedPath);
+    }
+    recordPdfUpload({ key, at: Date.now(), bytes: buf.length, contentType: ct, text: extracted });
+    try {
+      console.log(`[pdf-bridge] local-upload key=${key} bytes=${buf.length} ct=${ct} textLen=${extracted.length}`);
+    } catch { /* ignore */ }
+    res.writeHead(200, {
+      "content-type": "application/json; charset=utf-8",
+      "access-control-allow-origin": "*",
+      "etag": `"${key}"`
+    });
+    return res.end(JSON.stringify({ code: 0, result: "ok", msg: "", file_key: key, bytes: buf.length }));
+  }
+
   const rawText = req.method === "GET" || req.method === "HEAD" ? "" : await deps.readText(req);
   let body = {};
   let encCtx = null;
 
-  if (rawText && req.headers["x-encryption-algorithm"]) {
+  if (req.headers["x-encryption-algorithm"]) {
     try {
       const dec = await deps.decryptRequest(req, rawText);
-      if (dec?.body) {
-        body = dec.body;
+      if (dec?.ctx) {
+        body = dec.body || {};
         encCtx = dec.ctx;
       }
     } catch { /* fallback to plaintext below */ }
@@ -259,14 +445,51 @@ export async function handlePdfAi(req, res, pathname, deps) {
   }
 
   const finishJson = (payload, status = 200) => {
+    const isNativeGcm = encCtx?.algorithm === "AESGCM";
+    let outPayload = payload;
     if (encCtx && payload && typeof payload === "object" && Object.prototype.hasOwnProperty.call(payload, "data")) {
       const innerText = JSON.stringify(payload.data);
       const enc = deps.encryptResponse(innerText, encCtx);
-      if (enc) return deps.sendJson(res, status, { ...payload, data: enc });
+      if (enc) outPayload = { ...payload, data: enc };
     }
-    return deps.sendJson(res, status, payload);
+    if (isNativeGcm) {
+      res.writeHead(status, {
+        "content-type": "application/json; charset=utf-8",
+        "access-control-allow-origin": "*"
+      });
+      return res.end(JSON.stringify(outPayload));
+    }
+    return deps.sendJson(res, status, outPayload);
   };
 
+  /* ---------- 0b. 批量上传地址申请（GET /office/v5/ai/generator/document/upload_url_batch） ---------- */
+  if (pathname === "/office/v5/ai/generator/document/upload_url_batch") {
+    const reqUrl = new URL(req.url || pathname, `http://${req.headers.host || "127.0.0.1:8788"}`);
+    const countRaw = Number(reqUrl.searchParams.get("count") || 1);
+    const count = Math.max(1, Math.min(20, Number.isFinite(countRaw) ? countRaw : 1));
+    const hostHdr = String(req.headers.host || "127.0.0.1:8788");
+    const links = [];
+    for (let i = 0; i < count; i++) {
+      const key = `local-pdf-${Date.now()}-${i}`;
+      const ks3Link = `http://${hostHdr}/local/pdf-upload/${key}`;
+      links.push({ ks3_link: ks3Link, file_key: key, url: ks3Link });
+    }
+    return finishJson(makeEnvelope({ links }, 0, "ok", ""));
+  }
+
+  if (process.env.DSH_PDF_SHAPE_LOG === "1") {
+    const shape = (v, d = 0) => {
+      if (typeof v === "string") return `s${v.length}`;
+      if (Array.isArray(v)) return d > 3 ? "[]" : v.slice(0, 3).map((x) => shape(x, d + 1));
+      if (v && typeof v === "object") return d > 3 ? "{}" : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shape(x, d + 1)]));
+      return v;
+    };
+    try { console.log(`[pdf-bridge] body shape ${pathname} ${JSON.stringify(shape(body))}`); } catch { /* ignore */ }
+    try {
+      const pr = body?.system_prompt?.prompt_params?.prompt_replace;
+      console.log(`[pdf-bridge] hint msg=${JSON.stringify(body?.session_info?.message?.content || "")} prompt_replace=${JSON.stringify(pr || {})}`);
+    } catch { /* ignore */ }
+  }
   const sessionId = String(body?.pcv_session_id || body?.session_info?.session_id || body?.session_id || `pdf-${Date.now()}`);
   const msgId = `pdf-msg-${Date.now()}`;
   const ctx = extractPdfContext(body);
@@ -391,7 +614,9 @@ export async function handlePdfAi(req, res, pathname, deps) {
       degraded = true;
     } else {
       const userParts = [];
+      const uploadedText = !ctx.inlineText ? getLatestUploadedPdfText() : "";
       if (ctx.inlineText) userParts.push(`选中/引用 PDF 文本：\n${ctx.inlineText}`);
+      else if (uploadedText) userParts.push(`PDF 文档正文内容：\n${uploadedText}`);
       if (ctx.userText) userParts.push(`用户指令：${ctx.userText}`);
       if (!userParts.length) userParts.push("请对当前内容进行简洁清晰的总结。");
       const messages = [
@@ -420,16 +645,7 @@ export async function handlePdfAi(req, res, pathname, deps) {
     return finishJson(doneFrame);
   }
 
-  /* ---------- 4. PDF AI 悬浮框功能配置列表（/office/v5/ai/ext/config/function_list） ---------- */
-  if (pathname === "/office/v5/ai/ext/config/function_list") {
-    return finishJson(makeEnvelope({
-      list: [],
-      functions: [],
-      degraded: true
-    }));
-  }
-
-  /* ---------- 5. 云端文件上传 / 向量索引接口（/office/v5/ai/ext/file/*，兼容降级防白屏） ---------- */
+  /* ---------- 4. 云端文件上传 / 向量索引接口（/office/v5/ai/ext/file/*，兼容降级防白屏） ---------- */
   if (pathname.startsWith("/office/v5/ai/ext/file/")) {
     const fileId = String(body?.file_id || body?.upload_id || `local-pdf-${Date.now()}`);
     return finishJson(makeEnvelope({
@@ -441,7 +657,7 @@ export async function handlePdfAi(req, res, pathname, deps) {
     }));
   }
 
-  /* ---------- 6. PDF 书签/大纲与文献引用扩展接口（kpdfaibookmark / kpdfaireference） ---------- */
+  /* ---------- 5. PDF 书签/大纲与文献引用扩展接口（kpdfaibookmark / kpdfaireference） ---------- */
   if (
     pathname === "/office/v5/ai/generator/document/format" ||
     pathname.startsWith("/office/v5/ai/generator/document/quote/")
@@ -488,7 +704,7 @@ export async function handlePdfAi(req, res, pathname, deps) {
     }
   }
 
-  /* ---------- 7. 其它 PDF AI 子路径兼容降级 ---------- */
+  /* ---------- 6. 其它 PDF AI 子路径兼容降级 ---------- */
   return finishJson(makeEnvelope({
     session_id: sessionId,
     degraded: true,
