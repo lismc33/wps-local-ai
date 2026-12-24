@@ -1,7 +1,7 @@
-# dsh-wps-local-ai — WPS AI 模型接管（方案 A）v1.2.0（2026-12-22，覆盖 stage42–48）
+# dsh-wps-local-ai — WPS AI 模型接管（方案 A）v1.2.1（2026-12-23，覆盖 stage42–49）
 
 **换脑不换脸**：保留 WPS 12.1.0.30323 原生 AI 界面（Word 帮我写 / 历史会话 / Excel 表格 AI / PPT 演示 AI / PDF AI），把背后的模型调用替换为本机 OpenAI 兼容 API，并在原生面板内置 `⚙ 本地模型` 设置浮层（热重载）；同一能力通过独立 MCP v0.2.0 暴露给 DSH / WorkBuddy / ZCode，并提供无环境便携一键安装与卸载。
-完整设计文档：`docs\WPS_AI模型接管_方案A_完整文档.md`；各阶段验收：`hook\stageNN_*acceptance.md`（v1.1.0 收官验收：`hook\stage41_release_v1.1.0_acceptance.md`；stage42 权益桩：`hook\stage42_acceptance.md`；stage43：`hook\stage43_acceptance.md`；stage44：`hook\stage44_acceptance.md`；stage45：`hook\stage45_acceptance.md`；stage46：`hook\stage46_acceptance.md`；stage47：`hook\stage47_acceptance.md`；**v1.2.0 发布验收：`hook\stage48_acceptance.md`**）；冻结快照：`release\v1.2.0-20261222\MANIFEST.md`（历史：`release\v1.1.0-20261221\`、`release\v1.0.0-20261220\`）。
+完整设计文档：`docs\WPS_AI模型接管_方案A_完整文档.md`；各阶段验收：`hook\stageNN_*acceptance.md`（v1.1.0 收官验收：`hook\stage41_release_v1.1.0_acceptance.md`；stage42 权益桩：`hook\stage42_acceptance.md`；stage43：`hook\stage43_acceptance.md`；stage44：`hook\stage44_acceptance.md`；stage45：`hook\stage45_acceptance.md`；stage46：`hook\stage46_acceptance.md`；stage47：`hook\stage47_acceptance.md`；stage48（v1.2.0 发布验收）：`hook\stage48_acceptance.md`；**stage49（v1.2.1 条件格式闭环）：`hook\stage49_acceptance.md`**）；冻结快照：`release\v1.2.1-20261223\MANIFEST.md`（历史：`release\v1.2.0-20261222\`、`release\v1.1.0-20261221\`、`release\v1.0.0-20261220\`）。
 
 ## 一、能力边界（v1.2.0 四件套 Word / Excel / PPT / PDF 全部 ✅ + 核心 12 项验收 11/1）
 
@@ -19,7 +19,7 @@
 | 复制消息 / 官方「完成-撤销」操作条 | △（已缓解） | cowork 模式宿主无原生复制入口（#8）；已通过右上角 `⚙ 本地模型` 浮层「复制本次结果」按钮及胶囊条一键「复制」按钮提供本地一键复制（`GET /api/last-reply`） |
 | 便携一键安装与卸载（无环境办公电脑） | ✅ | `install.bat` → `scripts\setup-portable.ps1`（严格 ASCII-only）：优先便携 `runtime\node.exe` / `runtime\python`，默认不注册旧 `addins\*` 侧边栏，缺 Python/Frida 自动降级为 Gateway + MCP 模式，可选创建用户级 Startup 快捷方式（零管理员权限 / 无 `schtasks`）；`install.bat uninstall` 优雅卸 hook（零 `taskkill`）并清理快捷方式与网关（stage37） |
 | **Word 文字 AI（帮我写 / 历史会话 / 设置浮层）** | ✅（stage24–33 / stage35） | P0 域名改写 `aiapichatserver`/`aiapichatserverv5` + cowork WS + `WpsBlankDraft` 原生写入 + 主世界 shim 历史侧栏 + 设置浮层 |
-| **Excel 表格 AI（写公式 / 修公式 / 解释公式 / 条件格式 / 图表洞察）** | ✅（写公式实机闭环 stage47/48；条件格式模型调用 ok=true，客户端渲染见已知限制 9） | 复用 P0 `aiapichatserver`/`aiapichatserverv5`（零污染）+ `gateway\v2-crypto.mjs`（`/api/v2/*` AES-256-CBC 透明加解密，`DSH_V2_CRYPTO=0` 可关闭）+ `gateway\ai-encryption.mjs`（原生 V5 SPKI RSA + 24B-IV AESGCM）+ `gateway\et-bridge.mjs`；实机「AI 写公式」输出 `=SUM(A1:A10)` 并求值 `550`（`hook\stage48_shots\01_et_formula.png`） |
+| **Excel 表格 AI（写公式 / 修公式 / 解释公式 / 条件格式 / 图表洞察）** | ✅（写公式实机闭环 stage47/48；条件格式实机闭环 stage49） | 复用 P0 `aiapichatserver`/`aiapichatserverv5`（零污染）+ `gateway\v2-crypto.mjs`（`/api/v2/*` AES-256-CBC 透明加解密，`DSH_V2_CRYPTO=0` 可关闭）+ `gateway\ai-encryption.mjs`（原生 V5 SPKI RSA + 24B-IV AESGCM）+ `gateway\et-bridge.mjs`；实机「AI 写公式」输出 `=SUM(A1:A10)` 并求值 `550`（`hook\stage48_shots\01_et_formula.png`）；实机「AI 条件格式」`A6:A10` 标红（COM `FormatConditions.Count=1`、`Interior.Color=255`、`AppliesTo=$A$1:$A$10`，`hook\stage49_shots\01_et_conditional.png`） |
 | **PPT 演示 AI（大纲生成 / 单页正文 / 演讲备注 / 校对 / 风格配色）** | ✅（stage39 实机闭环通过） | `stage31_network.js` `wppMainShim` 主动替换 `WpsRequestImpl`（`11757`/`22888`）、`WpsEncryptRequestImpl`（`49035`/`57300`）与 `LoadRequest`（`10229`/`38454`）严格白名单转发 + `gateway\wpp-bridge.mjs` 接管 `/office/v5/ai/generator/slides/*`、`/slides/*`、`/wpp/proof/*` + V5 AESCBC+RSA 透明加解密与 `aigc/completions/compose` SSE + 设置浮层挂载；真机「AI 检查校对」已实证 `x-client-component: wpp` 闭环返回且面板正常渲染，隔离自测 `stage39_ppt_selftest.mjs` 8/8 通过（stage39） |
 | **PDF AI（伴读问答 / 全文总结 / 划词解释翻译 / 推荐问题 / 校对检索）** | ✅（全文总结 + 划选解释实机全链路通过，stage47/48） | 双目录逆向 `kwebaipdfinsight` 与 `kpdfaigcbox` + `stage31_network.js` `pdfMainShim`（含 `karticlewebcloudsummary`）+ `gateway\pdf-bridge.mjs`；stage46 打通带 `context_info` 的「划选解释」；stage47 实现本地 PDF 上传会话（`upload_url_batch` + `PUT /local/pdf-upload/:id` → `.cache\pdf-uploads\` + 纯 JS PDF 文本提取）与 `kdocs_pdf_docsummerize` 本地模型摘要，stage48 默认模式实机复验「全文总结」与「划选解释」均端到端闭环（`hook\stage48_shots\03_pdf_summarize.png`、`04_pdf_explain.png`） |
 | 统一权益桩、P0 权益改写与证据日志（stage42–46） | ✅（实机放行 + 回退对照通过） | `gateway\entitlement-stub.mjs` 放行 `/privilege_auth/v2/can_use` 等（`DSH_ENTITLEMENT_STUB=0` 可关）；stage45 在 `stage24_rewrite.js` P0 增加 `personalaibus` 调用方限定改写（仅 `kcopilotentrylite.dll` 生效，其余模块 `[P0 ent-passthru]`，可用 `DSH_ENT_REWRITE=0` / `--no-ent-rewrite` 关闭回退对照）；stage46 新增 `hook\gateway_model_calls.jsonl` 脱敏模型调用证据日志与 `shouldLog` 精细白名单（记录 `/api/v2/*` 与 404 `/office/v5/ai/*`）；验收见 `hook\stage45_acceptance.md`、`hook\stage46_acceptance.md` |
@@ -33,11 +33,11 @@ gateway\   server.mjs（HTTP/WS 网关；/api/config 热重载与 /api/config/te
            et-bridge.mjs（表格 AI 路由）  wpp-bridge.mjs（演示 AI 路由）  pdf-bridge.mjs（PDF AI 路由）  settings-overlay.js（原生 AI 面板设置浮层）
            cowork-bridge.mjs（cowork 协议 + 写入 + DIAG1x 探针）  model-client.mjs（SSE）  history-store.mjs  ai-encryption.mjs
            v2-crypto.mjs（/api/v2/* AES-256-CBC 透明加解密，stage47）  entitlement-stub.mjs（统一权益桩，stage42）  stage42_template\entry_cfg_687822.json（function_list 模板兜底，stage48）
-           stage46_logging_selftest.mjs  stage46_pdf_local_selftest.mjs  stage47_v2_crypto_selftest.mjs  stage42/43/38/39/40/35/32/29/26 selftest  config.example.json（config.json 不入库）
+           stage46_logging_selftest.mjs  stage46_pdf_local_selftest.mjs  stage47_v2_crypto_selftest.mjs  stage49_condfmt_selftest.mjs  stage42/43/38/39/40/35/32/29/26 selftest  config.example.json（config.json 不入库）
 hook\      start-hook.bat（start/status/stop）  wps_ai_hook.py（Frida runner：收敛自检 / 自愈 watchdog / 优雅卸载）  stage24_rewrite.js（P0/P1/P2）  stage31_network.js（主世界 shim + 白名单设置入口注入）  hook_watchdog.ps1（心跳 + 单实例）  stop-hook.ps1  status-hook.ps1  verify-after-upgrade.ps1（升级三态报告）  stage33_diag13_flow.ps1
-           stage42..48_acceptance.md / stage42..47_diag_report.md（阶段验收与诊断；v1.2.0 发布验收：stage48_acceptance.md）
+           stage42..49_acceptance.md / stage42..49_diag_report.md（阶段验收与诊断；v1.2.0 发布验收：stage48_acceptance.md；v1.2.1：stage49_acceptance.md）  stage49_dis.py（ketaiconditionalformat 只读静态分析）  stage49_ui.py（实机验收 Win32 驱动）
 mcp\       wps-ai-mcp.mjs（v0.2.0 零依赖 stdio MCP，15 工具）  stage36_mcp_selftest.mjs（全隔离端到端自测）  README.md
-release\   v1.2.0-20261222\（当前冻结快照 + MANIFEST.md）  v1.1.0-20261221\（历史快照）  v1.0.0-20261220\（历史快照）
+release\   v1.2.1-20261223\（当前冻结快照 + MANIFEST.md）  v1.2.0-20261222\  v1.1.0-20261221\  v1.0.0-20261220\（历史快照）
 ```
 
 ## 三、便携安装、卸载与启停
@@ -103,7 +103,7 @@ hook\start-hook.bat stop      :: 优雅卸载：逐 pid script.unload → sessio
 6. **权益前置拦截与 P0 改写（stage45/46）**：`kcopilotentrylite.dll` 发起的原生 `personalaibus` `/privilege_auth/v2/can_use` 已通过 P0 调用方限定改写放行（`DSH_ENT_REWRITE=0` 或 `--no-ent-rewrite` 可一键回退对照）；其余模块走 `[P0 ent-passthru]` 零污染。
 7. **Excel `aiapichatserver` `/api/v2/*` 与 V5 `AESGCM` 加密信道（stage47 已解决）**：已通过只读探针 `KAesEncrypt` 定位固定 32B Key / 16B IV AES-256-CBC，并在纯网关侧 `gateway\v2-crypto.mjs` 实现透明加解密（`DSH_V2_CRYPTO=0` 可关），同时修复原生 `kaichatclient.DLL` 的 SPKI RSA 公钥格式、24B UTF-8 `nonce` AESGCM IV 与单行紧凑 JSON 响应（消除 60003）。Excel「AI 写公式」已实机闭环（若未来 WPS 升级变更 Key/IV，用 `DSH_ENT_DIAG2=1` 重跑 `KAesEncrypt` 只读探针复核，把新 Key/IV 写入 `gateway\v2-crypto.mjs` 的 `V2_AES_KEY` / `V2_AES_IV` 并复跑 `gateway\stage47_v2_crypto_selftest.mjs`）。
 8. **PDF 本地文件「全文总结」（stage47 已解决）与扫描件限制**：单行紧凑 JSON 修复解锁 `sessions/create` 后，网关实现 `upload_url_batch` + `PUT /local/pdf-upload/:id` 本地上传存储（`.cache\pdf-uploads\`）与纯 JS PDF 文本提取，并接管 `kdocs_pdf_docsummerize` 流式摘要，实机已闭环；**扫描版纯图片 PDF（无嵌入文字流）暂不支持 OCR**（纯 JS 文本提取拿不到正文；需 OCR 扩展时再补）。
-9. **Excel「AI 条件格式」客户端渲染（stage48 复核发现）**：本地模型调用 `POST /api/v2/chat/completion` 返回 `ok=true`，网关已对模型返回做 JS 合法性校验（拒绝 VBA 等非法输出并回退确定性 JS）并附加 `Macro();` 调用，但 `ketaiconditionalformat.dll` 收到响应后未在表格中落规则（COM 读取 `FormatConditions.Count=0`，无「已完成标记」提示）。stage47 截图与 stage48 截图像素级一致，说明该入口的客户端渲染尚未真正闭环；详见 `hook\stage48_acceptance.md` 未决问题。
+9. **Excel「AI 条件格式」客户端渲染（stage49 已解决）**：根因是 `ketaiconditionalformat.dll` 的 `qingqiu_codex` 响应路径（`0x2da00` → `0x2e530` → 虚执行器 `0x2d190`）**不去除 ``` 围栏、且无条件在脚本尾部追加 `Macro();` 后整体 eval**；stage48 版网关返回「围栏 + function Macro + 尾部 Macro();」构成非法 JS（`vcall ret=0`），规则从未落表。stage49 已改为返回纯 JS（`function Macro(){...}`，无围栏、无尾部调用），并把确定性回退脚本颜色修正为 BGR 语义（红底 `255` / 白字 `16777215`）。实机复验：`vcall ret=1` → COM `FormatConditions.Count=1`、`AppliesTo=$A$1:$A$10`、`Interior.Color=255`，A6:A10 标红（`hook\stage49_shots\01_et_conditional.png`）。注意：点「完成」后的「已完成标记」提示条极短（连拍未捕获），验收以 COM 规则实测为准；`ketaiconditionalformat.dll` RVA（探针/静态结论）绑定 12.1.0.30323，升级后需用 `hook\stage49_dis.py` 重新定位并以 `DSH_ENT_DIAG2=1` 复验 `vcall ret=1`。
 
 ## 六、WPS 升级后必做
 

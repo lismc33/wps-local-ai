@@ -195,7 +195,7 @@ function hexPreview(p, n) {
     } catch (e) { return '<err:' + e.message + '>'; }
 }
 
-var _entDiag2Done = { gdUrl: false, qtPost: false, qtCreateReq: false, copilot: false, aesCbc: false };
+var _entDiag2Done = { gdUrl: false, qtPost: false, qtCreateReq: false, copilot: false, aesCbc: false, kxLog: false, kxErr: false, kxWarn: false, kxShell: false, kxShellErr: false, ketaicf: false };
 
 function installEntDiag2(KS) {
     var hookedCount = 0;
@@ -438,46 +438,195 @@ function installEntDiag2(KS) {
             } catch (e) { log('[ENT DIAG2] KAesEncrypt attach fail: ' + e.message); }
         }
 
-        // 2e. stage47 read-only logger probe: ksolite!KxLoggerLite::writeInfo (filtered, no secrets)
-        if (!_entDiag2Done.kxLog && KS) {
+        // 2e. stage47/49 read-only logger probe: ksolite!KxLoggerLite::writeInfo / writeError / writeWarning
+        // stage49: widened filter to capture ketaiconditionalformat (AICF / formatcondition / Macro / jsExec) lines.
+        if ((!_entDiag2Done.kxLog || !_entDiag2Done.kxErr || !_entDiag2Done.kxWarn) && KS) {
             try {
-                var logAddr = findExportByNameOrSubstr(
-                    KS,
-                    '?writeInfo@KxLoggerLite@@SAXAEBV?$basic_string@_WU?$char_traits@_W@std@@V?$allocator@_W@2@@std@@0@Z',
-                    'writeInfo@KxLoggerLite'
-                );
-                if (logAddr) {
-                    var readStdWStr = function (p) {
-                        if (!p || p.isNull()) return '';
-                        try {
-                            var len = p.add(16).readU64().toNumber();
-                            var cap = p.add(24).readU64().toNumber();
-                            if (len <= 0 || len > 4000 || cap < len) return '';
-                            var buf = cap >= 8 ? p.readPointer() : p;
-                            if (!buf || buf.isNull()) return '';
-                            return buf.readUtf16String(Math.min(len, 300)) || '';
-                        } catch (e) { return ''; }
-                    };
+                var readStdWStr = function (p) {
+                    if (!p || p.isNull()) return '';
+                    try {
+                        var len = p.add(16).readU64().toNumber();
+                        var cap = p.add(24).readU64().toNumber();
+                        if (len <= 0 || len > 4000 || cap < len) return '';
+                        var buf = cap >= 8 ? p.readPointer() : p;
+                        if (!buf || buf.isNull()) return '';
+                        return buf.readUtf16String(Math.min(len, 600)) || '';
+                    } catch (e) { return ''; }
+                };
+                var KXLOG_RE = /(KSessionManager|KAiChatClient|KAIRSAManager|KPdf|KEtWpsFormula|decrypt|parseSession|upload|formula|summary|formatcondition|FormatCondition|AiFormat|AICF|ketaiconditionalformat|jsExec|Macro|macro|script|Script|execute|exception|invalidParam|noRuleApplied|jsInvalid|otherAiExecuting|handleNotFound|pc_js|pc_execute|formatCount|formatItems|marking|handle_qingqiu|qingqiu_codex)/;
+                var attachKxLog = function (doneKey, exactName, substr, label, maxLog) {
+                    if (_entDiag2Done[doneKey]) return;
+                    var addr = findExportByNameOrSubstr(KS, exactName, substr);
+                    if (!addr) return;
                     var logSt = { logged: 0 };
-                    Interceptor.attach(logAddr, {
+                    Interceptor.attach(addr, {
                         onEnter: function (a) {
                             try {
-                                if (logSt.logged >= 80) return;
+                                if (logSt.logged >= maxLog) return;
                                 var tag = readStdWStr(a[0]);
                                 var msg = readStdWStr(a[1]);
                                 var combined = tag + ' ' + msg;
-                                if (!/(KSessionManager|KAiChatClient|KAIRSAManager|KPdf|KEtWpsFormula|decrypt|parseSession|upload|formula|summary)/i.test(combined)) return;
+                                if (!KXLOG_RE.test(combined)) return;
                                 if (/(wps_sid|cookie|authorization|x-pop-token|password|secret)/i.test(combined)) return;
                                 logSt.logged++;
-                                log('[ENT DIAG2] KxLog [' + tag.slice(0, 40) + '] ' + msg.slice(0, 240));
+                                log('[ENT DIAG2] ' + label + ' [' + tag.slice(0, 60) + '] ' + msg.slice(0, 420));
                             } catch (e) {}
                         }
                     });
-                    _entDiag2Done.kxLog = true;
+                    _entDiag2Done[doneKey] = true;
                     hookedCount++;
-                    log('[ENT DIAG2] attached (read-only) ksolite!KxLoggerLite::writeInfo');
-                }
+                    log('[ENT DIAG2] attached (read-only) ksolite!KxLoggerLite::' + substr);
+                };
+                attachKxLog('kxLog', '?writeInfo@KxLoggerLite@@SAXAEBV?$basic_string@_WU?$char_traits@_W@std@@V?$allocator@_W@2@@std@@0@Z', 'writeInfo@KxLoggerLite', 'KxLog', 200);
+                attachKxLog('kxErr', '?writeError@KxLoggerLite@@SAXAEBV?$basic_string@_WU?$char_traits@_W@std@@V?$allocator@_W@2@@std@@0@Z', 'writeError@KxLoggerLite', 'KxErr', 200);
+                attachKxLog('kxWarn', '?writeWarning@KxLoggerLite@@SAXAEBV?$basic_string@_WU?$char_traits@_W@std@@V?$allocator@_W@2@@std@@0@Z', 'writeWarning@KxLoggerLite', 'KxWarn', 200);
             } catch (e) { log('[ENT DIAG2] KxLoggerLite attach fail: ' + e.message); }
+        }
+
+        // 2f. stage49 read-only diagnostic: ketaiconditionalformat.dll AI conditional-format pipeline.
+        // Addresses are module-base + RVA (WPS 12.1.0.30323, static analysis hook\stage49_dis.py); never modified.
+        if (!_entDiag2Done.ketaicf) {
+            try {
+                var kcfMod = Process.findModuleByName('ketaiconditionalformat.dll');
+                if (kcfMod) {
+                    log('[ENT DIAG2] ketaiconditionalformat.dll loaded pid=' + Process.id + ' base=' + kcfMod.base);
+                    var kcfState = { logged: 0 };
+                    var kcfVcall = { hooked: false, fn: null };
+                    var kcfHook = function (rva, name, kind) {
+                        try {
+                            var st = { count: 0 };
+                            Interceptor.attach(kcfMod.base.add(rva), {
+                                onEnter: function (a) {
+                                    try {
+                                        st.count++;
+                                        if (kcfState.logged >= 220) return;
+                                        kcfState.logged++;
+                                        var extra = '';
+                                        if (kind === 'valid') { this.__s = readQStr(a[0]); }
+                                        else if (kind === 'wrap') { this.__s = readQStr(a[1]); }
+                                        else if (kind === 'handler') { this.__s = readQStr(a[2]); }
+                                        else if (kind === 'parse') { this.__out = a[1]; }
+                                        else if (kind === 'execjs') {
+                                            // stage49: resolve the virtual JS executor ([this+0x10]->vtable[0x28]) at runtime and log it read-only
+                                            try {
+                                                var selfObj = a[0];
+                                                var vt = selfObj.add(0x10).readPointer();
+                                                var fn = vt.add(0x28).readPointer();
+                                                var fm = Process.findModuleByAddress(fn);
+                                                var vb = selfObj.add(0x100).readPointer();
+                                                var ve = selfObj.add(0x108).readPointer();
+                                                var vcnt = ve.sub(vb).toInt32() / 8;
+                                                extra = ' self=' + selfObj + ' vt=' + vt + ' fn=' + fn + ' mod=' + (fm ? (fm.name + '+0x' + fn.sub(fm.base).toString(16)) : '?') + ' pendingVecCount=' + vcnt;
+                                                if (!kcfVcall.hooked && fn && !fn.isNull()) {
+                                                    kcfVcall.hooked = true;
+                                                    kcfVcall.fn = fn;
+                                                    var vst = { count: 0 };
+                                                    Interceptor.attach(fn, {
+                                                        onEnter: function (va) {
+                                                            try {
+                                                                vst.count++;
+                                                                var vs = readQStr(va[1]);
+                                                                log('[ENT DIAG2] ketaicf!vcall_execjs enter #' + vst.count + ' obj=' + va[0] + ' arg1=' + JSON.stringify(String(vs || '').slice(0, 260)));
+                                                                this.__vs = vs;
+                                                            } catch (ve) {}
+                                                        },
+                                                        onLeave: function (rv) {
+                                                            try {
+                                                                log('[ENT DIAG2] ketaicf!vcall_execjs leave #' + vst.count + ' ret=' + rv.toInt32() + ' arg1=' + JSON.stringify(String(this.__vs || '').slice(0, 160)));
+                                                            } catch (ve2) {}
+                                                        }
+                                                    });
+                                                    log('[ENT DIAG2] attached (read-only) dynamic vcall execjs fn=' + fn);
+                                                }
+                                            } catch (ve3) { extra = ' vcall-resolve-err=' + ve3.message; }
+                                        }
+                                        if (this.__s !== undefined) extra = ' scriptLen=' + (this.__s ? this.__s.length : -1) + ' script=' + JSON.stringify(String(this.__s || '').slice(0, 220));
+                                        log('[ENT DIAG2] ketaicf!' + name + ' enter #' + st.count + extra);
+                                    } catch (e) {}
+                                },
+                                onLeave: function (retval) {
+                                    try {
+                                        if (kcfState.logged >= 220) return;
+                                        kcfState.logged++;
+                                        if (kind === 'valid') {
+                                            log('[ENT DIAG2] ketaicf!' + name + ' leave ret=' + retval.toInt32() + ' script=' + JSON.stringify(String(this.__s || '').slice(0, 220)));
+                                        } else if (kind === 'wrap') {
+                                            log('[ENT DIAG2] ketaicf!' + name + ' leave ret=' + retval.toInt32());
+                                        } else if (kind === 'parse') {
+                                            var out = this.__out ? readQStr(this.__out) : null;
+                                            log('[ENT DIAG2] ketaicf!' + name + ' leave out=' + JSON.stringify(String(out || '').slice(0, 260)));
+                                        } else if (kind === 'handler') {
+                                            var msg = '';
+                                            try { msg = readQStr(retval) || ''; } catch (e2) {}
+                                            log('[ENT DIAG2] ketaicf!' + name + ' leave str=' + JSON.stringify(String(msg).slice(0, 160)));
+                                        } else if (kind === 'plain') {
+                                            log('[ENT DIAG2] ketaicf!' + name + ' leave ret=' + retval.toInt32());
+                                        } else if (kind === 'execjs') {
+                                            log('[ENT DIAG2] ketaicf!' + name + ' leave ret=' + retval.toInt32());
+                                        }
+                                    } catch (e) {}
+                                }
+                            });
+                            log('[ENT DIAG2] attached (read-only) ketaiconditionalformat+0x' + rva.toString(16) + ' ' + name);
+                            return true;
+                        } catch (e) { log('[ENT DIAG2] ketaicf!' + name + ' attach fail: ' + e.message); return false; }
+                    };
+                    var okN = 0;
+                    if (kcfHook(0x84290, 'resp_handler', 'plain')) okN++;
+                    if (kcfHook(0x84c60, 'parse_qingqiu_codex', 'parse')) okN++;
+                    if (kcfHook(0x801b0, 'emit_script_sig_a', 'plain')) okN++;
+                    if (kcfHook(0x80150, 'emit_script_sig_b', 'plain')) okN++;
+                    if (kcfHook(0x2da00, 'handle_qingqiu_result', 'plain')) okN++;
+                    if (kcfHook(0x2e530, 'exec_pending_scripts', 'execjs')) okN++;
+                    if (kcfHook(0x384d0, 'exec_js_handler', 'handler')) okN++;
+                    if (kcfHook(0x3ba10, 'wrap_and_exec', 'wrap')) okN++;
+                    if (kcfHook(0x3c0f0, 'is_valid_js', 'valid')) okN++;
+                    if (kcfHook(0x3c2c0, 'check_js', 'plain')) okN++;
+                    if (kcfHook(0x2c830, 'pending_erase', 'plain')) okN++;
+                    if (kcfHook(0x2e160, 'else_parse_result', 'plain')) okN++;
+                    if (kcfHook(0x2b7f0, 'build_script_str', 'plain')) okN++;
+                    if (kcfHook(0x2cbe0, 'else_exec', 'plain')) okN++;
+                    if (kcfHook(0x3c00, 'emit_state_a', 'plain')) okN++;
+                    if (kcfHook(0x3c70, 'finalize_state', 'plain')) okN++;
+                    if (kcfHook(0x2a4d0, 'ui_msg', 'plain')) okN++;
+                    if (kcfHook(0x2b970, 'str_append', 'plain')) okN++;
+                    if (okN > 0) { _entDiag2Done.ketaicf = true; hookedCount++; }
+                }
+            } catch (e) { log('[ENT DIAG2] ketaicf attach error: ' + e.message); }
+        }
+
+        // 2g. stage49 read-only logger probe: kshell!KxLogger::writeInfo / writeError (QString args, filtered)
+        if (!_entDiag2Done.kxShell || !_entDiag2Done.kxShellErr) {
+            try {
+                var kshellMod = Process.findModuleByName('kshell.dll');
+                if (kshellMod) {
+                    var kxShellHook = function (doneKey, exactName, substr, label) {
+                        if (_entDiag2Done[doneKey]) return;
+                        var addr = kshellMod.findExportByName(exactName);
+                        if (!addr) return;
+                        var st = { logged: 0 };
+                        Interceptor.attach(addr, {
+                            onEnter: function (a) {
+                                try {
+                                    if (st.logged >= 200) return;
+                                    var tag = readQStr(a[0]) || '';
+                                    var msg = readQStr(a[1]) || '';
+                                    var combined = tag + ' ' + msg;
+                                    if (!KXLOG_RE.test(combined)) return;
+                                    if (/(wps_sid|cookie|authorization|x-pop-token|password|secret)/i.test(combined)) return;
+                                    st.logged++;
+                                    log('[ENT DIAG2] ' + label + ' [' + tag.slice(0, 60) + '] ' + msg.slice(0, 420));
+                                } catch (e) {}
+                            }
+                        });
+                        _entDiag2Done[doneKey] = true;
+                        hookedCount++;
+                        log('[ENT DIAG2] attached (read-only) kshell!KxLogger::' + substr);
+                    };
+                    kxShellHook('kxShell', '?writeInfo@KxLogger@@SAXAEBVQString@kso_qt@@0@Z', 'writeInfo@KxLogger', 'KxSLog');
+                    kxShellHook('kxShellErr', '?writeError@KxLogger@@SAXAEBVQString@kso_qt@@0@Z', 'writeError@KxLogger', 'KxSErr');
+                }
+            } catch (e) { log('[ENT DIAG2] kshell logger attach fail: ' + e.message); }
         }
 
         // 2c. kcopilotentrylite.dll exports
@@ -826,14 +975,17 @@ function install() {
     if (ENT_DIAG) installEntDiag(KS);
     if (ENT_DIAG2) {
         installEntDiag2(KS);
-        if (!_entDiag2Done.qtPost || !_entDiag2Done.copilot) {
+        if (!_entDiag2Done.qtPost || !_entDiag2Done.copilot || !_entDiag2Done.ketaicf) {
             var d2Tries = 0;
             var d2Timer = setInterval(function () {
                 d2Tries++;
                 try {
-                    if (!_entDiag2Done.qtPost || !_entDiag2Done.copilot) installEntDiag2(KS);
+                    var kcfModNow = Process.findModuleByName('ketaiconditionalformat.dll');
+                    var needKcf = !!kcfModNow && !_entDiag2Done.ketaicf;
+                    if (!_entDiag2Done.qtPost || !_entDiag2Done.copilot || needKcf) installEntDiag2(KS);
+                    var maxTries = kcfModNow ? 150 : 10;
+                    if ((_entDiag2Done.qtPost && _entDiag2Done.copilot && !needKcf) || d2Tries >= maxTries) clearInterval(d2Timer);
                 } catch (e) {}
-                if ((_entDiag2Done.qtPost && _entDiag2Done.copilot) || d2Tries >= 10) clearInterval(d2Timer);
             }, 2000);
         }
     }

@@ -417,7 +417,7 @@ export async function handleEtAi(req, res, pathname, deps) {
               role: "system",
               content: [
                 "你是 WPS 表格条件格式助手。只返回一行 JSON，不要任何多余文字或注释，格式：",
-                '{"js":"let rng = Application.ActiveSheet.Range(\\"A1:A10\\"); let fc = rng.FormatConditions.Add(1, 5, \\"50\\"); fc.Interior.Color = 13551615; fc.Font.Color = 255;"}',
+                '{"js":"var rng = Application.ActiveSheet.Range(\\"A1:A10\\"); var fc = rng.FormatConditions.Add(1, 5, \\"50\\"); fc.Interior.Color = 255; fc.Font.Color = 16777215;"}',
                 "Type: 1=xlCellValue, 2=xlExpression; Operator: 3=Equal, 5=Greater, 6=Less, 7=GreaterEqual, 8=LessEqual, 1=Between。"
               ].join("\n")
             },
@@ -493,19 +493,24 @@ export async function handleEtAi(req, res, pathname, deps) {
               candidate = lines.join("\n").trim();
               if (!isValidCondFmtJs(candidate)) candidate = "";
             }
-            return candidate || 'var rng = Application.ActiveSheet.Range("A1:A10");\nvar fc = rng.FormatConditions.Add(1, 5, "50");\nfc.Interior.Color = 13551615;\nfc.Font.Color = 255;';
+            // stage49: verified via COM/real run — Interior.Color / Font.Color are BGR longs; red fill = 255 (0x0000FF), white font = 16777215.
+            return candidate || 'var rng = Application.ActiveSheet.Range("A1:A10");\nvar fc = rng.FormatConditions.Add(1, 5, "50");\nfc.Interior.Color = 255;\nfc.Font.Color = 16777215;';
           })()
         : "";
       const condFmtMacroOutput = isCondFmtTask
         ? (() => {
-            const body = /\bfunction\s+Macro\s*\(/.test(cleanJsCode)
-              ? cleanJsCode
-              : `function Macro() {\n${cleanJsCode}\n}`;
-            // stage48: ketaiconditionalformat.dll executes the fenced code directly only when it
-            // contains a "Macro();" call (otherwise it expects a cloud-side handler js that is not
-            // present locally and fails with jsExecFailed). Always append the invocation.
-            const withCall = /(^|\n)\s*Macro\s*\(\s*\)\s*;/.test(body) ? body : `${body}\nMacro();`;
-            return `\`\`\`javascript\n${withCall}\n\`\`\``;
+            // stage49 root cause (hook\stage49_diag_report.md): the qingqiu_codex response path in
+            // ketaiconditionalformat.dll (0x2da00 -> 0x2e530 -> vcall 0x2d190) does NOT strip markdown
+            // fences and unconditionally appends "Macro();" before executing the JS. Output must be
+            // pure JS: `function Macro() { ... }` with NO ``` fence and NO trailing Macro(); call.
+            let body = String(cleanJsCode || "").trim();
+            body = body.replace(/^```[a-zA-Z]*\s*/, "").replace(/```\s*$/, "").trim();
+            if (/\bfunction\s+Macro\s*\(/.test(body)) {
+              body = body.replace(/(^|\n)\s*Macro\s*\(\s*\)\s*;?\s*$/, "").trim();
+            } else {
+              body = `function Macro() {\n${body}\n}`;
+            }
+            return body;
           })()
         : "";
       const displayContent = isCondFmtTask ? condFmtMacroOutput : (formulaOut ? formulaOut.formula : replyText);

@@ -1,9 +1,9 @@
 # WPS AI 模型接管（方案 A）— 完整项目文档（优化版）
 
-> 版本：v2.2（2026-12-22 v1.2.0 发布冻结同步，覆盖 stage42–48；编年原文见 `docs\archive\WPS_AI模型接管_方案A_完整文档_编年版_20261220.md`）
+> 版本：v2.3（2026-12-23 v1.2.1 同步，覆盖 stage42–49；编年原文见 `docs\archive\WPS_AI模型接管_方案A_完整文档_编年版_20261220.md`）
 > 目标宿主：WPS Office 12.1.0.30323 个人版 x64（安装目录 `D:\Users\WPS Office\12.1.0.30323`）
 > 项目目录：`D:\AI agent\WPS AI\dsh-wps-local-ai`
-> 冻结版本：`release\v1.2.0-20261222`（MANIFEST 见目录内；前序快照 `release\v1.1.0-20261221`、`release\v1.0.0-20261220`）
+> 冻结版本：`release\v1.2.1-20261223`（MANIFEST 见目录内；前序快照 `release\v1.2.0-20261222`、`release\v1.1.0-20261221`、`release\v1.0.0-20261220`）
 
 ---
 
@@ -16,7 +16,7 @@
 回复按 WPS 期望的流式格式注回；同时通过 **MCP**（`mcp\wps-ai-mcp.mjs`）让外部 Agent（DSH / WorkBuddy / ZCode 等）
 使用同一能力读写 WPS 文档。
 
-### 0.2 当前状态（2026-12-22 v1.2.0 发布冻结，覆盖 stage42–48）
+### 0.2 当前状态（2026-12-23 v1.2.1，覆盖 stage42–49）
 
 | 项 | 状态 |
 |---|---|
@@ -29,7 +29,7 @@
 | Excel / PPT / PDF 四件套接管（Step 5 / stage38~40） | ✅ `et-bridge.mjs` / `wpp-bridge.mjs`（实机闭环通过）/ `pdf-bridge.mjs` + `stage31_network.js` 增量 shim 与设置浮层挂载 |
 | 回退链路：关网关/卸 hook → 官方 AI 可用 | ✅ 多次实证（不改安装目录/hosts/证书/代理，零 `taskkill`） |
 | 权益桩 / 加密信道 / 证据日志（stage42–47） | ✅ 统一权益桩 `entitlement-stub.mjs`、P0 `personalaibus` 调用方限定改写（`DSH_ENT_REWRITE=0` 可回退）、`/api/v2/*` AES-256-CBC 透明加解密 `v2-crypto.mjs`（`DSH_V2_CRYPTO=0` 可关）、V5 AESGCM 单行紧凑 JSON、脱敏 `gateway_model_calls.jsonl`；Excel 写公式 + PDF 全文总结/划选解释实机闭环 |
-| 稳定性与已知限制 | ✅ 全程 `0xc0000409` 0 次；已知限制：① #8 复制（cowork 宿主限制，已通过右上角设置浮层「复制本次结果」按钮缓解）；② 停止生成时宿主丢弃未完成草稿（DIAG13）；③ 扫描版纯图片 PDF 暂不支持 OCR（§7.9）；④ Excel 条件格式客户端渲染待定位（§7.9） |
+| 稳定性与已知限制 | ✅ 全程 `0xc0000409` 0 次；已知限制：① #8 复制（cowork 宿主限制，已通过右上角设置浮层「复制本次结果」按钮缓解）；② 停止生成时宿主丢弃未完成草稿（DIAG13）；③ 扫描版纯图片 PDF 暂不支持 OCR（§7.9）；④ Excel 条件格式已闭环（§7.10），「已完成标记」提示条极短、验收以 COM 为准 |
 
 ### 0.3 怎么用（安装 / 卸载 / 启停）
 
@@ -457,10 +457,16 @@ hook\stage47_diag_report.md        stage47（42-E）加密信道与 PDF 上传�
 hook\stage47_shots\                stage47 4 入口实机截图与回退对照截图
 hook\stage48_acceptance.md         stage48（v1.2.0 发布冻结）全量回归、默认模式实机复验、回退开关与快照验收
 hook\stage48_shots\                stage48 默认模式 4 入口实机复验与回退对照截图（01..05）
+hook\stage49_acceptance.md         stage49（42-G，v1.2.1）Excel 条件格式闭环验收（实机 + 全量回归 + 快照）
+hook\stage49_diag_report.md        stage49（42-G）ketaiconditionalformat.dll 响应消费路径诊断报告（RVA 证据）
+hook\stage49_shots\                stage49 实机截图（01 条件格式闭环、02 写公式回归、03/04 PDF 回归、05 回退对照）
+hook\stage49_dis.py                ketaiconditionalformat.dll 只读静态分析工具（xref/func/strings/callers）
+hook\stage49_ui.py                 实机验收 Win32 鼠标/键盘/截图驱动（只操作本机 UI，不触碰安装目录）
 gateway\stage46_logging_selftest.mjs   stage46 请求日志与模型调用日志隔离自测（4/4 PASS）
 gateway\stage46_pdf_local_selftest.mjs stage46 PDF 本地 context_info 直通与纯 file_id 降级自测（2/2 PASS）
 gateway\stage43_shim_selftest.mjs  pdfMainShim / etEntShim Node vm 隔离自测（7/7 PASS，含 et.local.wps.cn 与 kpubaigcbox）
 gateway\stage47_v2_crypto_selftest.mjs stage47 /api/v2/* AES-256-CBC 加解密往返与明文回退自测（4/4 PASS）
+gateway\stage49_condfmt_selftest.mjs stage49 条件格式响应契约自测（5/5 PASS：qingqiu_codex 字段位置 / 纯 JS / VBA 回退 / 日志脱敏）
 gateway\v2-crypto.mjs              /api/v2/* AES-256-CBC 透明加解密模块（stage47；DSH_V2_CRYPTO=0 可关）
 gateway\entitlement-stub.mjs       统一权益桩（stage42；DSH_ENTITLEMENT_STUB=0 可关）
 gateway\stage42_template\entry_cfg_687822.json  function_list 模板（随仓库交付；stage48 起作为 .cache 缺失时的兜底，只读提取自 kpdfaigcbox）
@@ -468,7 +474,8 @@ gateway\.cache\stage42\            function_list 模板缓存（entry_cfg_687822
 hook\stage42_probe_extract.py      只读提取 bundle 内嵌默认模板（stage42 探针脚本）
 hook\stage42_scan_exports3.py      只读扫描 ksolite 权益导出（stage42 探针脚本）
 hook\verify-after-upgrade.ps1      升级后三态验证
-release\v1.2.0-20261222\           v1.2.0 冻结快照 + MANIFEST.md（当前发布）
+release\v1.2.1-20261223\           v1.2.1 冻结快照 + MANIFEST.md（当前发布）
+release\v1.2.0-20261222\           历史冻结快照 + MANIFEST.md
 release\v1.1.0-20261221\           历史冻结快照 + MANIFEST.md
 release\v1.0.0-20261220\           历史冻结快照 + MANIFEST.md
 gateway\.cache\ai-sessions.json    历史会话库（V5 形状）
@@ -631,6 +638,14 @@ gateway\.cache\ai-encryption-key.pem 本地 RSA-2048 密钥
 
 - **已知限制**：① 扫描版纯图片 PDF（无嵌入文字流）暂不支持 OCR；② WPS 升级若变更 `/api/v2/*` 固定 Key/IV，用 `DSH_ENT_DIAG=1` + `DSH_ENT_DIAG2=1` 重跑 `KAesEncrypt` 只读探针复核并更新 `gateway\v2-crypto.mjs`；③ Excel「AI 条件格式」客户端渲染未闭环（模型调用 ok=true，但 `FormatConditions.Count=0`、无「已完成标记」），待后续定位 `ketaiconditionalformat.dll` 的响应消费路径；其余已知限制同 §5.3 与 README。
 
+### 7.10 Stage 49（42-G，2026-12-23，v1.2.1）— Excel「AI 条件格式」客户端渲染闭环
+
+- **根因定位（`hook\stage49_diag_report.md`）**：`ketaiconditionalformat.dll` 的 `qingqiu_codex` 响应路径为 `resp_handler(0x84290)` → `parse_qingqiu_codex(0x84c60)`（取 `biz_info.data.excel_js_res.output` 写回 `biz_info`）→ 分发回调注册 `handle_qingqiu_result(0x2da00)` → `exec_pending_scripts(0x2e530)`（待执行队列 `self+0x100..0x108`，`str_append(0x2b970)` 拼接 `Macro();`）→ 虚执行器 `vt+0x28 = ketaiconditionalformat+0x2d190`。**执行器仅检查脚本含 `FormatConditions.Add` 后整体 eval，不去围栏、不去尾部 `Macro();`**（围栏正则只存在于 handler-JS 路径 0x3ba10/0x3c0f0，本路径不走）。stage48 版网关返回「```javascript 围栏 + function Macro + 尾部 Macro();」→ 客户端拼成 `围栏+函数+第二个Macro();` 非法 JS，`vcall ret=0`，规则不落表。全部 RVA 由 `hook\stage49_dis.py`（只读 pefile/capstone）定位并经 `DSH_ENT_DIAG2=1` 运行时虚表解析（`fn=base+0x2d190`）证实。
+- **修复（`gateway\et-bridge.mjs`，`.bak-dsh49` 备份）**：`condFmtMacroOutput` 改为输出**纯 JS**（`function Macro(){...}`，剥除模型输出中的 ``` 围栏与尾部 `Macro();`，不再自行包裹/附加）；确定性回退脚本与提示词颜色改为 BGR 语义（红底 `Interior.Color=255`、白字 `Font.Color=16777215`；实测证明 13551615 是浅粉 (255,199,206)、Font=255 是红字不可见）。
+- **诊断基础设施（`hook\stage24_rewrite.js`，`.bak-dsh49` 备份）**：ENT_DIAG2 新增 `KxLoggerLite::writeInfo/writeError/writeWarning`、`kshell!KxLogger::writeInfo/writeError` 只读探针（过滤放宽至 `kxetaicf/formatcondition/Macro/script/execute` 等）与 `ketaiconditionalformat.dll` 管线 17 点只读探针（含运行时 `vcall_execjs` 子挂钩）；全部 try/catch 只读、上限 220 条、默认模式零行为差异；新增 `hook\stage49_dis.py` 静态分析工具与 `hook\stage49_ui.py` 实机验收驱动。
+- **实机闭环证据（`hook\stage49_shots\01_et_conditional.png`、`01b_et_conditional_done.png`）**：修复后 `parse_qingqiu_codex leave out="function Macro() {...}"`（无围栏）→ `vcall_execjs leave ret=1` → `finalize_state leave ret=0` → COM `FormatConditions.Count=1`、`Type=1`、`Operator=5`、`Formula1==50`、`Interior.Color=255`、`Font.Color=16777215`、`AppliesTo=$A$1:$A$10`；A6:A10 渲染红 (230,1,1)、A1:A5 不变；模型调用 `01:18:48.683Z /api/v2/chat/completion ms=35250 ok=true replyLen=1533`；新建空白簿默认模式二次复验同样闭环（规则 1s 内落表）。「已完成标记」提示条在 0.15–1.3s 连拍中未捕获，验收以 COM 为准。
+- **回归与发布**：新增 `gateway\stage49_condfmt_selftest.mjs`（5/5：字段位置 `biz_info.qingqiu_codex.data.excel_js_res.output`、纯 JS 无围栏无尾部调用、可编译、VBA 回退、模型日志脱敏）；`package.json` v1.2.1（check 34 步）；全量自测 15/15 EXIT=0；`verify-after-upgrade` `OK=30 RETEST=0 FAIL=0 VERDICT=OK`；`DSH_ENT_REWRITE=0` 官方权益弹窗复现（`hook\stage49_shots\05_rollback_ent_off.png`）、`DSH_V2_CRYPTO=0` 网关冒烟 200；快照 `release\v1.2.1-20261223\`（99 文件）冻结，v1.2.0 快照保留。详见 `hook\stage49_acceptance.md`。
+
 - 真流式默认化（待停止语义或宿主行为变化）；
 - 透传补 `wps_sid` 采官方 WS 帧对齐字段（低优先）。
 
@@ -678,7 +693,8 @@ dsh-wps-local-ai\
 ├─ mcp\                         wps-ai-mcp.mjs（v0.2.0，15 工具）+ stage36_mcp_selftest.mjs + README.md
 ├─ addins\wps|et|wpp|shared\    加载项（旧 DSH AI 侧边栏方案；默认不注册，仅 --with-addins 启用）
 ├─ hook\                        全部 hook/探针/自动化脚本 + stage24..40 验收 + selfcheck/watchdog 文件
-├─ release\v1.2.0-20261222\     v1.2.0 冻结快照（docs/gateway/hook/mcp/scripts + MANIFEST.md，当前发布）
+├─ release\v1.2.1-20261223\     v1.2.1 冻结快照（docs/gateway/hook/mcp/scripts + MANIFEST.md，当前发布）
+├─ release\v1.2.0-20261222\     v1.2.0 历史快照 + MANIFEST.md
 ├─ release\v1.1.0-20261221\     v1.1.0 历史快照 + MANIFEST.md
 ├─ release\v1.0.0-20261220\     v1.0.0 历史快照（35 文件 + MANIFEST.md）
 └─ .cache\                      历史会话库 / RSA 密钥 / 会话缓存
