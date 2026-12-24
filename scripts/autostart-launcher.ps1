@@ -100,10 +100,25 @@ if (-not (Test-GatewayHealth $effectivePort)) {
 if ($SkipHook) { exit 0 }
 
 $stopFile = Join-Path $hookDir 'hook.stop'
-if (Test-Path -LiteralPath $stopFile) { exit 0 }
+if (Test-Path -LiteralPath $stopFile) {
+  # Clear stale stop file left by an unexpected crash (>5 minutes old); respect active stop-hook.ps1.
+  try {
+    $ageSec = ([DateTime]::UtcNow - (Get-Item -LiteralPath $stopFile).LastWriteTimeUtc).TotalSeconds
+    if ($ageSec -gt 300) {
+      Remove-Item -LiteralPath $stopFile -Force -ErrorAction SilentlyContinue
+    } else {
+      exit 0
+    }
+  } catch { exit 0 }
+}
 
 $py = Resolve-PythonWithFrida $PythonPath
 if (-not $py) { exit 0 }
+
+$pyPathDir = Join-Path $root 'runtime\python312'
+if (Test-Path -LiteralPath $pyPathDir) {
+  $env:PYTHONPATH = $pyPathDir
+}
 
 $hbFile = Join-Path $hookDir 'hook_watchdog.heartbeat'
 $wdAlive = $false

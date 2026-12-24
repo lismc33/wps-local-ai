@@ -2,7 +2,7 @@
  * cowork-bridge.mjs — WPS AI「独立生成」面板（kwpsblankgenerate / cowork_wps_agent_local）协议实现。
  *
  * ┌──────────────────── 协议来源：静态实测，非猜测 ────────────────────┐
- * │ D:\Users\WPS Office\12.1.0.30323\office6\addons\kwpsblankgenerate\res\dist\js\
+ * │ <WPS_INSTALL_DIR>\office6\addons\kwpsblankgenerate\res\dist\js\
  * │   chunk-vendors.js  （createSession / ws 客户端 / formatMessage 分发表）
  * │   chunk-common.js   （createSession 选项：sessionType / wsQueryParams / wsHeaders）
  * │ 真实请求体样本：hook/wps_requests.jsonl（POST /office/v5/ai/cowork/sessions）

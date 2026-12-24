@@ -8,7 +8,7 @@
 ## 一、静态与运行时探测结论（只读扫描，零改动 WPS 安装目录）
 
 1. **进程架构**：WPS 12.1.0.30323 使用 Prometheus 统一多进程架构（`wps.exe`），`wps_ai_hook.py` 已覆盖全部 `wps.exe` 进程，无需新增挂接进程名。
-2. **定位到的表格 AI 插件与前端页面**（`D:\Users\WPS Office\12.1.0.30323\office6\addons\`）：
+2. **定位到的表格 AI 插件与前端页面**（`<WPS_INSTALL_DIR>\office6\addons\`）：
    - `ketaitoolbox\`：`entry.html`、`index.html`、`popup.html`、`customDialog.html`、`toolbox-common.js`
    - `ketaidataanalysis\webview\`：`entry.html`、`widget.html`、`dialog.html`、`chunk-common.js`、`chunk-vendors.js`
    - `ketaiconditionalformat\webview\`：`entry.html`、`index.js`

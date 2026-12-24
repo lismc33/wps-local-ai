@@ -3,6 +3,18 @@
 > 版本号与 GitHub Releases / `release/v*/MANIFEST.md` 一一对应；每版冻结快照见主工作区 `release/` 目录。
 > 详细阶段验收：`hook/stageNN_acceptance.md`；设计演进：`docs/WPS_AI模型接管_方案A_完整文档.md` §7.9–§7.13。
 
+## [未发布] — stage56（2026-12-24）
+
+### 新增 / 改进
+- **一键安装单入口**（`scripts/install.cmd` + `scripts/install.ps1`）：
+  - 集成 7 步流程：环境预检（PowerShell / Node >=20 / Python+Frida / WPS / 8788 端口，逐项 `[OK]`/`[WARN]`/`[FAIL]` 与修复提示）→ 依赖检查 → `gateway/config.json` 幂等初始化与 `icacls` 仅当前用户权限收紧 → 复用 `hook/start-hook.bat start` 启动网关与门控守护 → 未填 Key 时自动引导打开 `http://127.0.0.1:8788/api/ui/config` → 注册用户级 Startup 快捷方式 `WPS-Local-AI.lnk`（免管理员）→ 运行 `hook/verify-after-upgrade.ps1` 输出 `VERDICT`；支持 `-Uninstall` 一键卸载回退。
+- **开机自启与路径解耦**：
+  - `scripts/autostart-launcher.ps1` 补齐超时残留 `hook.stop` 清理与 `PYTHONPATH` 注入；`hook/verify-after-upgrade.ps1` 与 `hook/wps_ai_hook.py` 移除硬编码个人路径，自动探测 WPS 安装目录与 Python 环境。
+- **公开仓库文档与脱敏**：
+  - `README.md` 面向终端用户重排（首屏 30 秒看懂定位、安装、首次配置入口、自检、日常使用、升级核验、卸载、安全与许可证）；新增 `docs/INSTALL.md` 与根目录 `LICENSE`（MIT）；全面清理公开仓库跟踪文件中的个人绝对路径与用户名痕迹。
+
+---
+
 ## [未发布] — stage55-B（2026-12-24）
 
 ### 新增 / 修复

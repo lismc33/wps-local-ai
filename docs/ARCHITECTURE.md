@@ -180,7 +180,7 @@ pdf-bridge.mjs
 
 - 网关只绑定 `127.0.0.1:8788`，不监听外网；无远程鉴权需求（本机回环）。
 - 不读、不落、不传 `wps_sid` / Cookie 明文：`wps_requests.jsonl` 头部按 `cookie|token|authorization|sid|secret|key` 脱敏；`gateway.log` 镜像前二次脱敏；`/api/config` 绝不返回明文 `apiKey`（只返回 `hasApiKey` / `apiKeyMasked`）。
-- 不修改 `D:\Users\WPS Office\<ver>` 下任何文件；不动 hosts / 证书 / 系统代理；不注册 `schtasks`；零 `taskkill`（卸载走 stop 文件 + 优雅 unload）。
+- 不修改 `<WPS_INSTALL_DIR>` 下任何文件；不动 hosts / 证书 / 系统代理；不注册 `schtasks`；零 `taskkill`（卸载走 stop 文件 + 优雅 unload）。
 - 回退路径始终保留：关网关或卸 hook 后，WPS 自动回到官方云 AI。
 - 仅本机回环上的权益接口 Mock / 网关权益桩（授权档位模拟），不伪造、不转发账号凭证到第三方。
 

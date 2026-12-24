@@ -56,7 +56,7 @@ ALL 6/6 STAGE53 EXT-FILE UPLOAD SELFTESTS PASSED   （EXIT=0）
 ## 六、verify-after-upgrade 原文（2026-12-24）
 
 ```
-=== wps-local-ai verify-after-upgrade  WPS root: D:\Users\WPS Office\12.1.0.30323 ===
+=== wps-local-ai verify-after-upgrade  WPS root: <WPS_INSTALL_DIR> ===
 [pe] WPS FileVersion=12.1.0.30323  testedVersion=12.1.0.30323  match=True
 （static 层各 hook 点与 gateway 端点 32 项 OK 输出同 v1.2.3；本轮无 RETEST/FAIL 行）
 === SUMMARY: OK=32  RETEST=0  FAIL=0 ===
@@ -82,6 +82,6 @@ VERDICT: OK
 - 本阶段只做收尾清理、零行为代码改动：README/docs 版本口径修正（README §一标题 v1.2.2→v1.2.5 现状、§六已知限制新增第 10 条「parts 聚合摘要 upload_id=unknown（stage53 已知小项）」；docs 版本头/§0.2/§6.4/§9 资产索引同步 v1.2.5），`package.json` 升 **1.2.5**（`scripts.check` 仍 **38 步**）；备份 `.bak-dsh55`；快照 `release\v1.2.5-20261224\`（MANIFEST 单反斜杠、禁止文件 0、快照内 node --check 0 失败），v1.2.4 及更早快照原样不动。
 - 版本口径 grep 前后对比：改前——README:6「v1.2.2 四件套…」标题、docs §6.4 `release\v1.2.1-20261223\ …（当前发布）`；改后——README §一「v1.2.5 现状：四件套 … + 扫描件 OCR（stage53 起 ext/file 本地上传协议实机闭环）」、docs §6.4 `release\v1.2.5-20261224\ …（当前发布）` + v1.2.4/v1.2.3 历史行；历史阶段小节（§7.9–§7.13）与旧限制原文均未改。
 - 回归原文（逐条 EXIT=0）：`npm run check` 38 步 `> wps-local-ai@1.2.5 check` EXIT=0；stage42 `ALL 5/5 STAGE42 ENTITLEMENT STUB SELFTESTS PASSED (stub OFF fallback verified)`；stage43 `ALL 7/7 STAGE43 WEBVIEW SHIM SELFTESTS PASSED`；stage46_logging `ALL 4/4 STAGE46 LOGGING SELFTESTS PASSED`；stage46_pdf_local `ALL 2/2 STAGE46 PDF LOCAL SELFTESTS PASSED`；stage47 `ALL 4/4 STAGE47 V2 CRYPTO SELFTESTS PASSED`；stage49 `ALL 5/5 STAGE49 CONDITIONAL-FORMAT SELFTESTS PASSED`；stage50_ocr `ALL 5/5 STAGE50 OCR SELFTESTS PASSED`；stage50_gatewaylog `STAGE50 GATEWAY-LOG MIRROR TEST PASSED`；stage52 `ALL 4/4 STAGE52 DOC-SUMMERIZE OCR SELFTESTS PASSED`；stage53 `ALL 6/6 STAGE53 EXT-FILE UPLOAD SELFTESTS PASSED`；stage38 `[7/7] … ALL CHECKS PASSED!`；stage39 `[8/8] … ALL CHECKS PASSED!`；stage40 `ALL 8/8 STAGE40 PDF AI SELFTESTS PASSED (mock upstream calls=9)`；stage36_mcp `[6/6] stdout JSON-RPC purity verified (0 stray lines). ALL CHECKS PASSED!`。
-- `hook\verify-after-upgrade.ps1` 原文：`=== wps-local-ai verify-after-upgrade  WPS root: D:\Users\WPS Office\12.1.0.30323 ===`、`[pe] WPS FileVersion=12.1.0.30323  testedVersion=12.1.0.30323  match=True`、`=== SUMMARY: OK=32  RETEST=0  FAIL=0 ===`、`VERDICT: OK`（VERIFY_EXIT=0，报告落 `%TEMP%\dsh-verify-after-upgrade.json`）。
+- `hook\verify-after-upgrade.ps1` 原文：`=== wps-local-ai verify-after-upgrade  WPS root: <WPS_INSTALL_DIR> ===`、`[pe] WPS FileVersion=12.1.0.30323  testedVersion=12.1.0.30323  match=True`、`=== SUMMARY: OK=32  RETEST=0  FAIL=0 ===`、`VERDICT: OK`（VERIFY_EXIT=0，报告落 `%TEMP%\dsh-verify-after-upgrade.json`）。
 - `hook\status-hook.ps1` 原文（未重启/停止任何服务）：`gateway: UP   (http://127.0.0.1:8788)`、`gateway processes: 19644`、`hook processes: 1 pids=10528`、`watchdog heartbeat: pid=4304 age=2s alive=True mode=active wpsRunning=True runnerPid=10528`、`attached WPS: 1764/2668/3128`、`P0 hits: 889 … non-whitelist polluted: 0`、`selfcheck: 5 hook points OK, 0 not hit`、`consistency: OK (selfcheck.pids == attachedWps == 1764,2668,3128)`（STATUS_EXIT=0，全绿）。
 - 快照复验原文：`FORBIDDEN_RESCAN files=112 hits=0`；`SNAPSHOT_NODE_CHECK files=40 failed=0`；MANIFEST 111 行逐文件行数/字节/SHA256 与磁盘核对 0 失配；4 个改动文件与工作区 SHA256 全等，其余 107 文件与 v1.2.4 快照逐字节一致；v1.2.4 及更早快照未动（v1.2.4 README 仍为 `DA66BC22F8294875`）。

@@ -9,7 +9,7 @@
 ## 一、双目录只读静态探测结论
 
 扫描目录：
-- 安装目录：`D:\Users\WPS Office\12.1.0.30323\office6\addons\`
+- 安装目录：`<WPS_INSTALL_DIR>\office6\addons\`
 - 热更新池：`%APPDATA%\kingsoft\wps\addons\pool\win-x64\`
 
 ### 1. 插件清单与版本一致性

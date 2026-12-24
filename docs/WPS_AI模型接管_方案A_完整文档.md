@@ -1,8 +1,8 @@
 # WPS AI 模型接管（方案 A）— 完整项目文档（优化版）
 
 > 版本：v2.6（2026-12-24 v1.2.5 同步，覆盖 stage42–54；编年原文见 `docs\archive\WPS_AI模型接管_方案A_完整文档_编年版_20261220.md`）
-> 目标宿主：WPS Office 12.1.0.30323 个人版 x64（安装目录 `D:\Users\WPS Office\12.1.0.30323`）
-> 项目目录：`D:\AI agent\WPS AI\wps-local-ai`
+> 目标宿主：WPS Office 12.1.0.30323 个人版 x64（安装目录 `<WPS_INSTALL_DIR>`）
+> 项目目录：`<PROJECT_DIR>`
 > 冻结版本：`release\v1.2.5-20261224`（MANIFEST 见目录内；前序快照 `release\v1.2.4-20261224`、`release\v1.2.3-20261224`、`release\v1.2.2-20261223`、`release\v1.2.1-20261223`、`release\v1.2.0-20261222`、`release\v1.1.0-20261221`、`release\v1.0.0-20261220`）
 
 ---

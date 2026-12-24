@@ -14,7 +14,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File hook\verify-after-upgrade.ps
 输出 `OK / RETEST / FAIL` 三态报告：`OK` 无需操作；`RETEST` 按提示重跑对应探针（`stage23_foff2rva.py`、`stage31_cef_static.py`）或打开文档让实时自检确认；`FAIL` 先 `start-hook.bat stop`，重定位后再 `start`，期间 AI 自动回退官方云。
 
 **Q2. 需要管理员权限吗？会改 WPS 安装目录吗？**
-不需要管理员权限，也不修改 `D:\Users\WPS Office\<ver>` 下任何文件、hosts、证书、系统代理；不注册 `schtasks`。开机自启仅在用户 Startup 目录创建快捷方式（安装时可选）。
+不需要管理员权限，也不修改 `<WPS_INSTALL_DIR>` 下任何文件、hosts、证书、系统代理；不注册 `schtasks`。开机自启仅在用户 Startup 目录创建快捷方式（安装时可选）。
 
 **Q3. 为什么需要 Python / Frida？没有会怎样？**
 原生 WPS 面板 Hook 依赖 Frida 注入 `wps/et/wpp/wpspdf` 进程。没有 Python 或 Frida 时，`install.bat` 与 `start-hook.bat start` **不会报错中断**，而是自动降级为 **Gateway + MCP 模式**：WPS 原生面板保持官方行为，外部 Agent 仍可通过 MCP 使用文档操作与本地模型（`api_chat` 等）。

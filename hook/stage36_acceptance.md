@@ -49,7 +49,7 @@
 SYNTAX_OK
 
 > .\runtime\node.exe -e "import('./gateway/helper-client.mjs').then(async (m) => { const exe = await m.ensureHelperExe(); console.log('HELPER_EXE:', exe); })"
-HELPER_EXE: D:\AI agent\WPS AI\wps-local-ai\.cache\helper\helper-1933c1024383\office-helper.exe
+HELPER_EXE: <PROJECT_DIR>\.cache\helper\helper-1933c1024383\office-helper.exe
 ```
 
 ---

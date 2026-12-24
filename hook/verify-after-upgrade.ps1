@@ -5,16 +5,40 @@
 #   FAIL    - export missing or RVA invalid; AI falls back to the official cloud until fixed
 # This script never attaches Frida and never touches the WPS install directory.
 param(
-  [string]$WpsRoot = 'D:\Users\WPS Office\12.1.0.30323',
+  [string]$WpsRoot = '',
   [string]$Gateway = 'http://127.0.0.1:8788',
-  [string]$Py = 'D:\AI agent\WPS AI\wps-local-ai\\runtime\\static-python\\python.exe',
+  [string]$Py = '',
   [string]$ReportPath = (Join-Path $env:TEMP 'dsh-verify-after-upgrade.json')
 )
 $ErrorActionPreference = 'Continue'
 $hook = $PSScriptRoot
-if (-not (Test-Path -LiteralPath $Py)) { $Py = 'python' }
-if (-not (Test-Path -LiteralPath $WpsRoot)) {
-  # auto-detect from registry (same key the design doc cites)
+$root = Split-Path -Parent $hook
+if (-not $Py -or -not (Test-Path -LiteralPath $Py)) {
+  $pyCandidates = @(
+    (Join-Path $root 'runtime\static-python\python.exe'),
+    (Join-Path $root 'runtime\python\python.exe'),
+    'python'
+  )
+  $Py = 'python'
+  foreach ($cand in $pyCandidates) {
+    if ($cand -eq 'python' -or (Test-Path -LiteralPath $cand)) {
+      try {
+        & $cand -c "import pefile" 2>$null
+        if ($LASTEXITCODE -eq 0) { $Py = $cand; break }
+      } catch { }
+    }
+  }
+}
+if (-not $WpsRoot -or -not (Test-Path -LiteralPath $WpsRoot)) {
+  # auto-detect from running WPS process first, then registry
+  try {
+    $wpsProc = Get-Process -Name 'wps','et','wpspdf','wpp' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($wpsProc -and $wpsProc.Path) {
+      $WpsRoot = Split-Path -Parent (Split-Path -Parent $wpsProc.Path)
+    }
+  } catch { }
+}
+if (-not $WpsRoot -or -not (Test-Path -LiteralPath $WpsRoot)) {
   try { $WpsRoot = (Get-ItemProperty 'HKCU:\Software\Kingsoft\Office\6.0\Common' -ErrorAction Stop).InstallRoot } catch { }
 }
 if (-not (Test-Path -LiteralPath $WpsRoot)) { Write-Output "[verify] FAIL: WPS install root not found ($WpsRoot)"; exit 1 }

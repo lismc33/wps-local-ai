@@ -23,7 +23,7 @@ wps-local-ai 是**单机、单用户、本机回环**工具：它在操作者自
 
 ## 3. 对 WPS 安装目录与系统零侵入
 
-- **不修改** `D:\Users\WPS Office\<ver>` 下任何文件。
+- **不修改** `<WPS_INSTALL_DIR>` 下任何文件。
 - **不改** hosts、不装证书、不改系统代理、不注册 `schtasks`（开机自启仅在用户 Startup 目录创建快捷方式，需用户确认）。
 - Hook 通过 Frida 运行时注入进程内存，进程退出即消失；不写注册表、不落地补丁。
 - 卸载走 stop 文件协议 + 优雅 `script.unload` / `session.detach`，**零 `taskkill`**；关闭网关或卸载 hook 后 WPS 自动回到官方云 AI。

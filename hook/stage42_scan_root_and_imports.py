@@ -3,7 +3,7 @@
 import os
 import struct
 
-INSTALL_ROOT = r"D:\Users\WPS Office\12.1.0.30323"
+INSTALL_ROOT = r"<WPS_INSTALL_DIR>"
 OFFICE6 = os.path.join(INSTALL_ROOT, "office6")
 SYMBOLS = [
     "?CheckAIPrivilegeForbid@KPrivilegeResource@@YA_NAEBV?$QMap@VQString@kso_qt@@VQVariant@2@@kso_qt@@@Z",

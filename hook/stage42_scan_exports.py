@@ -3,7 +3,7 @@
 import os
 import struct
 
-OFFICE6 = r"D:\Users\WPS Office\12.1.0.30323\office6"
+OFFICE6 = r"<WPS_INSTALL_DIR>\office6"
 SYMBOLS = [
     "?CheckAIPrivilegeForbid@KPrivilegeResource@@YA_NAEBV?$QMap@VQString@kso_qt@@VQVariant@2@@kso_qt@@@Z",
     "?canOpenUnifyVipDlg@KAccountSdkProxy@kacctoutsdk@@QEAA_NXZ",

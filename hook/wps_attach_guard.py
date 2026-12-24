@@ -9,8 +9,8 @@ import time
 
 import frida
 
-WPS = r'D:\Users\WPS Office\12.1.0.30323\office6\wps.exe'
-DOC = r'C:\Users\Public\ai_test.docx'
+WPS = r'<WPS_INSTALL_DIR>\office6\wps.exe'
+DOC = os.path.join(os.environ.get('TEMP', '.'), 'ai_test.docx')
 DELAY = int(os.environ.get('ATTACH_DELAY', '0'))
 
 subprocess.run(['taskkill', '/f', '/im', 'wps.exe'], capture_output=True)

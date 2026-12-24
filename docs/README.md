@@ -14,7 +14,8 @@
 
 | 文档 | 适合谁 | 内容 |
 |---|---|---|
-| [../README.md](../README.md) | 所有人 | 能力边界、目录、便携安装/卸载/启停、故障排查、已知限制、回退开关总表 |
+| [../README.md](../README.md) | 所有人 | 项目介绍、一键安装、首次配置、日常使用、安全与卸载 |
+| [INSTALL.md](INSTALL.md) | 首次使用者 | 一键安装、API Key 配置入口、自启动、升级核验与卸载详细步骤 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 想理解原理的开发者 / 维护者 | 组件与进程模型、四条 AI 请求链路、权益与加密层、数据流、关键约束 |
 | [CONFIGURATION.md](CONFIGURATION.md) | 部署与运维 | `gateway/config.json` 字段、全部环境变量、日志与运行时文件、配置示例 |
 | [GATEWAY_API.md](GATEWAY_API.md) | 集成开发者 | 本地管理 API、OpenAI 兼容端点、WPS 协议路由、curl 示例 |
@@ -42,5 +43,5 @@
 ## 文档约定
 
 - 文档全部为 UTF-8；`hook/*.ps1`、`*.bat` 脚本保持 ASCII-only（Windows PowerShell 5.1 兼容）。
-- 文中 `TARGET` / `<项目目录>` 等占位符请替换为本机实际路径，默认 `D:\AI agent\WPS AI\wps-local-ai`。
+- 文中 `<PROJECT_DIR>` / `<WPS_INSTALL_DIR>` 等占位符请替换为本机实际路径。
 - 日志字段、错误码、环境变量名以源码为准；如文档与源码不一致，以源码为准并欢迎提 Issue。

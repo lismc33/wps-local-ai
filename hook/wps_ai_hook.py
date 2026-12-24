@@ -30,9 +30,9 @@ import time
 import traceback
 
 import os as _dsh_os
-sys.path.insert(0, _dsh_os.path.join(_dsh_os.path.dirname(_dsh_os.path.dirname(_dsh_os.path.abspath(__file__))), 'runtime', 'python312'))
-if not _dsh_os.path.isdir(sys.path[0]):
-    sys.path.insert(0, r'D:\AI agent\WPS AI\wps-local-ai\runtime\python312')
+_rt_py312 = _dsh_os.path.join(_dsh_os.path.dirname(_dsh_os.path.dirname(_dsh_os.path.abspath(__file__))), 'runtime', 'python312')
+if _dsh_os.path.isdir(_rt_py312):
+    sys.path.insert(0, _rt_py312)
 import frida  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))

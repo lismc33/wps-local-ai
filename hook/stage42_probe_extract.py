@@ -6,11 +6,11 @@ import re
 import sys
 
 FILES = [
-    r"D:\Users\WPS Office\12.1.0.30323\office6\addons\kwpsaigc\mui\default\distv2\common.js",
-    r"D:\Users\WPS Office\12.1.0.30323\office6\addons\kpdfaigcbox\res\dist\entry.js",
-    r"D:\Users\WPS Office\12.1.0.30323\office6\addons\kwebaipdfinsight\entry.js",
-    r"D:\Users\WPS Office\12.1.0.30323\office6\addons\ketaitoolbox\toolbox-common.js",
-    r"D:\Users\WPS Office\12.1.0.30323\office6\addons\ketaiformula\webview\entry.js",
+    r"<WPS_INSTALL_DIR>\office6\addons\kwpsaigc\mui\default\distv2\common.js",
+    r"<WPS_INSTALL_DIR>\office6\addons\kpdfaigcbox\res\dist\entry.js",
+    r"<WPS_INSTALL_DIR>\office6\addons\kwebaipdfinsight\entry.js",
+    r"<WPS_INSTALL_DIR>\office6\addons\ketaitoolbox\toolbox-common.js",
+    r"<WPS_INSTALL_DIR>\office6\addons\ketaiformula\webview\entry.js",
 ]
 OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gateway", ".cache", "stage42")
 ANCHOR = "list_view_rule_configs"

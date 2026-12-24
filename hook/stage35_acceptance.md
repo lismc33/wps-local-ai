@@ -2,7 +2,7 @@
 
 > 验收日期：2026-12-21
 > 目标宿主：WPS Office 12.1.0.30323 个人版 x64
-> 项目目录：`D:\AI agent\WPS AI\wps-local-ai`
+> 项目目录：`<PROJECT_DIR>`
 
 ---
 
@@ -55,7 +55,7 @@ ALL STAGE35 CONFIG SELFTESTS PASSED (8/8)
 实测线上网关 `GET http://127.0.0.1:8788/api/config` 返回摘要（脱敏无明文 key）：
 - `defaultProfile`: `"api"`
 - `profiles.api.hasApiKey`: `true`，`apiKeyMasked`: `"sk-***e896"`
-- `mcpConfig.mcpServers["wps-ai"].command`: `D:\AI agent\WPS AI\wps-local-ai\runtime\node.exe`
+- `mcpConfig.mcpServers["wps-ai"].command`: `<PROJECT_DIR>\runtime\node.exe`
 - `GET http://127.0.0.1:8788/api/ui/settings-overlay.js`: `HTTP 200`（`22401 bytes`）
 
 ---

@@ -1,6 +1,6 @@
 import struct, sys, pefile
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
-P = r"D:\Users\WPS Office\12.1.0.30323\office6\addons\ketaiconditionalformat\ketaiconditionalformat.dll"
+P = r"<WPS_INSTALL_DIR>\office6\addons\ketaiconditionalformat\ketaiconditionalformat.dll"
 pe = pefile.PE(P)
 raw = open(P, "rb").read()
 txt = [s for s in pe.sections if s.Name.startswith(b".text")][0]

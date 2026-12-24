@@ -4,7 +4,7 @@
 #   -Action history : click WPS AI tab then "history sessions" (window-relative, measured 2026-12-20:
 #                     AI tab (1287,55), history entry (1133,107)); re-measure after WPS upgrade/DPI change
 #   -Action shot    : screenshot main window
-param([string]$Action = 'list', [string]$Path = 'C:\Users\Public\stage32_cold.png', [int]$X = 0, [int]$Y = 0)
+param([string]$Action = 'list', [string]$Path = (Join-Path $env:TEMP 'stage32_cold.png'), [int]$X = 0, [int]$Y = 0)
 $ErrorActionPreference = 'Continue'
 $sig = @'
 using System;
@@ -40,7 +40,7 @@ if ($Action -eq 'exit') {
 }
 
 if ($Action -eq 'launch') {
-  $exe = 'D:\Users\WPS Office\12.1.0.30323\office6\wps.exe'
+  $exe = '<WPS_INSTALL_DIR>\office6\wps.exe'
   Start-Process -FilePath $exe | Out-Null
   $m = $null
   for ($i = 0; $i -lt 40; $i++) { $m = Get-Main; if ($m -and $m.MainWindowTitle) { break }; Start-Sleep -Milliseconds 500 }
@@ -73,7 +73,7 @@ if ($Action -eq 'history') {
 if ($Action -eq 'aipanel') {
   [FW32]::LeftClick($r.L + 910, $r.T + 55)     # WPS AI tab
   Start-Sleep -Milliseconds 1800
-  [FW32]::LeftClick($r.L + 47, $r.T + 105)     # help-me-write (帮我写)
+  [FW32]::LeftClick($r.L + 47, $r.T + 105)     # help-me-write (???)
   Start-Sleep -Seconds 6
   Write-Output 'AIPANEL_CLICKED'
   exit 0

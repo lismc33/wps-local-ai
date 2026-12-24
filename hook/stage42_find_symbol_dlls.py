@@ -3,7 +3,7 @@
 import os
 
 ROOTS = [
-    r"D:\Users\WPS Office\12.1.0.30323\office6",
+    r"<WPS_INSTALL_DIR>\office6",
 ]
 NEEDLES = [
     b"?CheckAIPrivilegeForbid@KPrivilegeResource@@",

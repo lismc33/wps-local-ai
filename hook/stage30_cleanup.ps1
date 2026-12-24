@@ -6,7 +6,7 @@
 #   -Action nosave    : find a visible wps dialog (not the main window) and click its "don't save" button
 #                       at (0.22w, 0.74h) of the dialog rect (WPS 12.1.0.30323 save-prompt layout; re-measure on upgrade)
 #   -Action shot PATH : screenshot the main window
-param([string]$Action = 'list', [string]$Path = 'C:\Users\Public\stage30_cleanup.png')
+param([string]$Action = 'list', [string]$Path = (Join-Path $env:TEMP 'stage30_cleanup.png'))
 $ErrorActionPreference = 'Continue'
 $sig = @'
 using System;
@@ -69,7 +69,7 @@ switch ($Action) {
     }
     if (-not $dlg) { Write-Output 'NO_DIALOG'; exit 1 }
     $p = $dlg.Split('|'); $rc = $p[2].Split(',') | ForEach-Object { [int]$_ }
-    $x = $rc[0] + [int](0.63 * ($rc[2] - $rc[0])); $y = $rc[1] + [int](0.67 * ($rc[3] - $rc[1]))   # "不保存(N)" measured 2026-12-20 (dialog 398,385-882,615 -> 703,538)
+    $x = $rc[0] + [int](0.63 * ($rc[2] - $rc[0])); $y = $rc[1] + [int](0.67 * ($rc[3] - $rc[1]))   # "???(N)" measured 2026-12-20 (dialog 398,385-882,615 -> 703,538)
     [FWC]::LeftClick($x, $y); Write-Output ("NOSAVE_CLICKED dialog=" + $dlg + " at (" + $x + "," + $y + ")")
   }
   'shot' {

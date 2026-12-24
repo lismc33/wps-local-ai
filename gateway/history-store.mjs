@@ -4,7 +4,7 @@
  * 目的：实现官方「历史会话」侧栏（kwebaihistorysession）依赖的 5 条 V5 端点，
  *       让接管态下侧栏不再报「网络异常」，并能列出/点开本地面板（cowork）产生的会话。
  *
- * 协议来源（静态实测，D:\Users\WPS Office\12.1.0.30323\office6\addons\kwebaihistorysession\entry.js）：
+ * 协议来源（静态实测，<WPS_INSTALL_DIR>\office6\addons\kwebaihistorysession\entry.js）：
  *   getSessionsV5  (@749844)：响应取 n.data，读 r.items / r.total，逐项 sessionV5ToV3：
  *       { chat_sess_id: e.session_id, basic_info:{ app_symbol: e.scene.symbol, file_id: e.scene.id },
  *         platform_info:{ product/component/client_type/entry/carrier ← e.filter.* },

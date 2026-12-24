@@ -132,5 +132,5 @@ if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log -Force }
 $deadline = (Get-Date).AddSeconds($TrajectoryWaitSeconds)
 while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $log)) { Start-Sleep -Milliseconds 800 }
 if (Test-Path -LiteralPath $log) { Write-Output '--- TRAJECTORY ---'; Get-Content -LiteralPath $log -Raw -Encoding UTF8 } else { Write-Output 'TRAJECTORY_MISSING' }
-$bm = [D13]::Snap($hwnd, [ref]$r); $bm.Save('C:\Users\Public\stage33_d13_final.png', [System.Drawing.Imaging.ImageFormat]::Png); $bm.Dispose()
-Write-Output 'SHOT C:\Users\Public\stage33_d13_final.png'
+$bm = [D13]::Snap($hwnd, [ref]$r); $bm.Save((Join-Path $env:TEMP 'stage33_d13_final.png'), [System.Drawing.Imaging.ImageFormat]::Png); $bm.Dispose()
+Write-Output 'SHOT $env:TEMP\stage33_d13_final.png'

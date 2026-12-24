@@ -7,7 +7,7 @@
 
 ## 一、静态探测结论（只读扫描，零改动 WPS 安装目录）
 
-1. **定位到的演示 AI 插件与前端页面**（`D:\Users\WPS Office\12.1.0.30323\office6\addons\`）：
+1. **定位到的演示 AI 插件与前端页面**（`<WPS_INSTALL_DIR>\office6\addons\`）：
    - `kwppcopilot\`：`index.html`、`generateppt\entry\index.html`、`generateppt\entry\popup.html`、`generateppt\entry\vendors.173781d0.js`、`generateppt\entry\common\{mainEntry, outline, OutlineChat, single, generateNote, check, chunk-0f2d89a8, text2img}.*.chunk.js`、`kwppcopilot.dll`
    - `kwebwppaioutline\`：`index.html`、`entry\index.html`、`entry\index.js`、`entry\vendors.js`
    - `kwppaiquoteppt\`：`entry\index.html`、`entry\popup.html`、`entry\index.js`、`entry\vendors.js`、`kwppaiquoteppt.dll`
@@ -99,7 +99,7 @@ SYNTAX_ALL_OK
 ## 六、Step 5B 小迭代：个人版 WPS 演示（`kwppcopilot`）真机闭环打通（2026-12-21 10:15–10:56）
 
 1. **精确定位的 Webpack 模块号**（只读扫描，无临时探针残留）：
-   - 安装目录捆绑版 `D:\Users\WPS Office\12.1.0.30323\office6\addons\kwppcopilot\generateppt\entry\vendors.173781d0.js`：
+   - 安装目录捆绑版 `<WPS_INSTALL_DIR>\office6\addons\kwppcopilot\generateppt\entry\vendors.173781d0.js`：
      - `WpsRequestImpl`：`22888`（`@2139126`）
      - `WpsEncryptRequestImpl`：`57300`（`@2113339`）
      - `LoadRequest`：`38454`（`@2124252`，`CommonEncryptV5RequestImpl` / `CommonEncryptStreamV5Impl` 的底层请求器）

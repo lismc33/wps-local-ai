@@ -113,5 +113,5 @@ hook\status-hook.ps1: parseErrors=0 nonAsciiBytes=0
   stop_exit_code=0
   ```
 - 等待 8s 后复查：`runnerCount=0 watchdogCount=0 hbExists=False pidExists=False stopExists=False`（未复活）。
-- `hook_runner.exit.log` 末行：`2026-12-21 07:39:40 exit reason=graceful stop file: D:\AI agent\WPS AI\wps-local-ai\hook\hook.stop`。
+- `hook_runner.exit.log` 末行：`2026-12-21 07:39:40 exit reason=graceful stop file: <PROJECT_DIR>\hook\hook.stop`。
 - 验收全程零 `taskkill`，测试 WPS 窗口通过 `CloseMainWindow()` 优雅关闭，未触碰 WPS 安装目录及 `cowork_ws.jsonl` / `wps_requests.jsonl`。
