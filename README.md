@@ -1,9 +1,9 @@
-# dsh-wps-local-ai — WPS AI 模型接管（方案 A）v1.2.4（2026-12-24，覆盖 stage42–53）
+# dsh-wps-local-ai — WPS AI 模型接管（方案 A）v1.2.5（2026-12-24，覆盖 stage42–53）
 
 **换脑不换脸**：保留 WPS 12.1.0.30323 原生 AI 界面（Word 帮我写 / 历史会话 / Excel 表格 AI / PPT 演示 AI / PDF AI），把背后的模型调用替换为本机 OpenAI 兼容 API，并在原生面板内置 `⚙ 本地模型` 设置浮层（热重载）；同一能力通过独立 MCP v0.2.0 暴露给 DSH / WorkBuddy / ZCode，并提供无环境便携一键安装与卸载。
-完整设计文档：`docs\WPS_AI模型接管_方案A_完整文档.md`；各阶段验收：`hook\stageNN_*acceptance.md`（v1.1.0 收官验收：`hook\stage41_release_v1.1.0_acceptance.md`；stage42 权益桩：`hook\stage42_acceptance.md`；stage43：`hook\stage43_acceptance.md`；stage44：`hook\stage44_acceptance.md`；stage45：`hook\stage45_acceptance.md`；stage46：`hook\stage46_acceptance.md`；stage47：`hook\stage47_acceptance.md`；stage48（v1.2.0 发布验收）：`hook\stage48_acceptance.md`；stage49（v1.2.1 条件格式闭环）：`hook\stage49_acceptance.md`；stage50–52（v1.2.2/v1.2.3 扫描件 OCR 与原生 UI 定位）：`hook\stage50_acceptance.md` §九/§十；**stage53（v1.2.4 扫描件 ext/file 本地上传协议实机闭环）：`hook\stage53_acceptance.md`**）；冻结快照：`release\v1.2.4-20261224\MANIFEST.md`（历史：`release\v1.2.3-20261224\`、`release\v1.2.2-20261223\`、`release\v1.2.1-20261223\`、`release\v1.2.0-20261222\`、`release\v1.1.0-20261221\`、`release\v1.0.0-20261220\`）。
+完整设计文档：`docs\WPS_AI模型接管_方案A_完整文档.md`；各阶段验收：`hook\stageNN_*acceptance.md`（v1.1.0 收官验收：`hook\stage41_release_v1.1.0_acceptance.md`；stage42 权益桩：`hook\stage42_acceptance.md`；stage43：`hook\stage43_acceptance.md`；stage44：`hook\stage44_acceptance.md`；stage45：`hook\stage45_acceptance.md`；stage46：`hook\stage46_acceptance.md`；stage47：`hook\stage47_acceptance.md`；stage48（v1.2.0 发布验收）：`hook\stage48_acceptance.md`；stage49（v1.2.1 条件格式闭环）：`hook\stage49_acceptance.md`；stage50–52（v1.2.2/v1.2.3 扫描件 OCR 与原生 UI 定位）：`hook\stage50_acceptance.md` §九/§十；stage53（v1.2.4 扫描件 ext/file 本地上传协议实机闭环）：`hook\stage53_acceptance.md`；**stage54（v1.2.5 收尾清理）：`hook\stage53_acceptance.md` §九**）；冻结快照：`release\v1.2.5-20261224\MANIFEST.md`（历史：`release\v1.2.4-20261224\`、`release\v1.2.3-20261224\`、`release\v1.2.2-20261223\`、`release\v1.2.1-20261223\`、`release\v1.2.0-20261222\`、`release\v1.1.0-20261221\`、`release\v1.0.0-20261220\`）。
 
-## 一、能力边界（v1.2.2 四件套 Word / Excel / PPT / PDF 全部 ✅ + 扫描件 OCR；核心验收见各 stage 验收）
+## 一、能力边界（v1.2.5 现状：四件套 Word / Excel / PPT / PDF 全部 ✅ + 扫描件 OCR（stage53 起 ext/file 本地上传协议实机闭环）；核心验收见各 stage 验收）
 
 | 能力 | 状态 | 说明 |
 |---|---|---|
@@ -35,9 +35,9 @@ gateway\   server.mjs（HTTP/WS 网关；/api/config 热重载与 /api/config/te
            v2-crypto.mjs（/api/v2/* AES-256-CBC 透明加解密，stage47）  entitlement-stub.mjs（统一权益桩，stage42）  extract-winocr.ps1（扫描件本地 OCR：Windows.Media.Ocr + 2× 预放大，stage50）  stage42_template\entry_cfg_687822.json（function_list 模板兜底，stage48）
            stage46_logging_selftest.mjs  stage46_pdf_local_selftest.mjs  stage47_v2_crypto_selftest.mjs  stage49_condfmt_selftest.mjs  stage50_ocr_selftest.mjs  stage50_gatewaylog_selftest.mjs  stage52_docsummerize_ocr_selftest.mjs  stage53_extfile_upload_selftest.mjs  stage42/43/38/39/40/35/32/29/26 selftest  config.example.json（config.json 不入库）
 hook\      start-hook.bat（start/status/stop）  wps_ai_hook.py（Frida runner：收敛自检 / 自愈 watchdog / 优雅卸载）  stage24_rewrite.js（P0/P1/P2）  stage31_network.js（主世界 shim + 白名单设置入口注入）  hook_watchdog.ps1（心跳 + 单实例）  stop-hook.ps1  status-hook.ps1  verify-after-upgrade.ps1（升级三态报告）  stage33_diag13_flow.ps1
-           stage42..53_acceptance.md / stage42..50_diag_report.md + stage53_diag_report.md（阶段验收与诊断；v1.2.0 发布验收：stage48_acceptance.md；v1.2.1：stage49_acceptance.md；v1.2.2/v1.2.3：stage50_acceptance.md §九/§十；v1.2.4：stage53_acceptance.md）  stage49_dis.py（ketaiconditionalformat 只读静态分析）  stage49_ui.py / stage50_ui.py（实机验收 Win32 驱动）
+           stage42..53_acceptance.md / stage42..50_diag_report.md + stage53_diag_report.md（阶段验收与诊断；v1.2.0 发布验收：stage48_acceptance.md；v1.2.1：stage49_acceptance.md；v1.2.2/v1.2.3：stage50_acceptance.md §九/§十；v1.2.4：stage53_acceptance.md；v1.2.5（stage54 收尾）：stage53_acceptance.md §九）  stage49_dis.py（ketaiconditionalformat 只读静态分析）  stage49_ui.py / stage50_ui.py（实机验收 Win32 驱动）
 mcp\       wps-ai-mcp.mjs（v0.2.0 零依赖 stdio MCP，15 工具）  stage36_mcp_selftest.mjs（全隔离端到端自测）  README.md
-release\   v1.2.4-20261224\（当前冻结快照 + MANIFEST.md）  v1.2.3-20261224\  v1.2.2-20261223\  v1.2.1-20261223\  v1.2.0-20261222\  v1.1.0-20261221\  v1.0.0-20261220\（历史快照）
+release\   v1.2.5-20261224\（当前冻结快照 + MANIFEST.md）  v1.2.4-20261224\  v1.2.3-20261224\  v1.2.2-20261223\  v1.2.1-20261223\  v1.2.0-20261222\  v1.1.0-20261221\  v1.0.0-20261220\（历史快照）
 ```
 
 ## 三、便携安装、卸载与启停
@@ -86,7 +86,7 @@ hook\start-hook.bat stop      :: 优雅卸载：逐 pid script.unload → sessio
 | `hook\wps_requests.jsonl` 体积过大 / parts 记录太多 | `hook\archive\`（归档不删除） | stage53 起 `/office/v5/ai/ext/file/uploads/parts` 按 upload_id+60s 窗口聚合为 1 条摘要（`aggregated:true, parts_count, bytes_total`），不再逐条落盘；超大历史文件可手动移入 `hook\archive\` 保留证据（stage52 遗留 56.36MB/45,634 行已归档为 `wps_requests.oversize-20261224.log`）；窗口用 `DSH_PARTS_AGG_WINDOW_MS` 调 |
 | 想采集权益/加密/上传前置诊断数据 | — | 带 `DSH_ENT_DIAG=1` / `DSH_ENT_DIAG2=1` 启动（PowerShell：`$env:DSH_ENT_DIAG='1'; $env:DSH_ENT_DIAG2='1'; .\hook\start-hook.bat start`），输出在 `hook\stage24_rewrite_<pid>.log` 的 `[ENT DIAG]`/`[ENT DIAG2]`（含 `KAesEncrypt`/`createRequest` 只读探针）与 `[P0 ENT REWRITE]` 行 |
 
-**回退 / 诊断开关总表（v1.2.4）**
+**回退 / 诊断开关总表（v1.2.5）**
 
 | 环境变量 | 默认 | 作用 | 关闭 / 回退效果 |
 |---|---|---|---|
@@ -111,6 +111,7 @@ hook\start-hook.bat stop      :: 优雅卸载：逐 pid script.unload → sessio
 7. **Excel `aiapichatserver` `/api/v2/*` 与 V5 `AESGCM` 加密信道（stage47 已解决）**：已通过只读探针 `KAesEncrypt` 定位固定 32B Key / 16B IV AES-256-CBC，并在纯网关侧 `gateway\v2-crypto.mjs` 实现透明加解密（`DSH_V2_CRYPTO=0` 可关），同时修复原生 `kaichatclient.DLL` 的 SPKI RSA 公钥格式、24B UTF-8 `nonce` AESGCM IV 与单行紧凑 JSON 响应（消除 60003）。Excel「AI 写公式」已实机闭环（若未来 WPS 升级变更 Key/IV，用 `DSH_ENT_DIAG2=1` 重跑 `KAesEncrypt` 只读探针复核，把新 Key/IV 写入 `gateway\v2-crypto.mjs` 的 `V2_AES_KEY` / `V2_AES_IV` 并复跑 `gateway\stage47_v2_crypto_selftest.mjs`）。
 8. **PDF 本地文件「全文总结」与扫描件 OCR 边界（stage47/50/53 现状）**：文本 PDF 走 `sessions/create → upload_url_batch → PUT /local/pdf-upload → kdocs_pdf_docsummerize` 实机闭环（stage47/48）；**扫描件（无文字层）原生 UI「全文总结」在 stage53 起走网关本地 ext/file 上传协议（uploads → parts(1p 2 片/2p 3 片) → complete → 本地 OCR → 同款摘要路径），1p/2p 实机闭环（`hook\stage53_shots\01/02_*.png`）**；OCR 引擎为 `gateway\extract-winocr.ps1`（Windows.Media.Ocr + 2× 预放大，扫描 PDF 先便携 PyMuPDF 逐页栅格化，总预算 20s、默认前 6 页、12000 字符封顶）；注意：合成文本图自测可见 OCR 误字噪声（字符切分/替换），低质量扫描件（倾斜/低对比/手写）误字率会显著升高，OCR 正文仅供本地模型摘要参考，不落盘任何全文；ext complete 后客户端仍按官方路径重传一次（PUT /local/pdf-upload，二次 OCR ~1.7s），结果一致（客户端固有双路由，见 `hook\stage53_diag_report.md` §六）。
 9. **Excel「AI 条件格式」客户端渲染（stage49 已解决）**：根因是 `ketaiconditionalformat.dll` 的 `qingqiu_codex` 响应路径（`0x2da00` → `0x2e530` → 虚执行器 `0x2d190`）**不去除 ``` 围栏、且无条件在脚本尾部追加 `Macro();` 后整体 eval**；stage48 版网关返回「围栏 + function Macro + 尾部 Macro();」构成非法 JS（`vcall ret=0`），规则从未落表。stage49 已改为返回纯 JS（`function Macro(){...}`，无围栏、无尾部调用），并把确定性回退脚本颜色修正为 BGR 语义（红底 `255` / 白字 `16777215`）。实机复验：`vcall ret=1` → COM `FormatConditions.Count=1`、`AppliesTo=$A$1:$A$10`、`Interior.Color=255`，A6:A10 标红（`hook\stage49_shots\01_et_conditional.png`）。注意：点「完成」后的「已完成标记」提示条极短（连拍未捕获），验收以 COM 规则实测为准；`ketaiconditionalformat.dll` RVA（探针/静态结论）绑定 12.1.0.30323，升级后需用 `hook\stage49_dis.py` 重新定位并以 `DSH_ENT_DIAG2=1` 复验 `vcall ret=1`。
+10. **parts 日志聚合摘要的 `upload_id` 记为 `unknown`（stage53 已知小项）**：`/office/v5/ai/ext/file/uploads/parts` 的 AESGCM 加密 body 在日志聚合器不做解密，`gateway\server.mjs` 聚合摘要行（`gateway\server.mjs:581`）的 `upload_id` 记为 `unknown`（`aggregated/parts_count/bytes_total/时间窗` 统计不受影响，仅影响按 upload_id 精确检索日志）；如需明文需在日志器内解密，收益低故不做，`gateway\server.mjs` 行为不变（见 `hook\stage53_acceptance.md` §八-1 与 `gateway\stage53_extfile_upload_selftest.mjs` 注释）。
 
 ## 六、WPS 升级后必做
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-wps-local-ai",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "private": true,
   "type": "module",
   "description": "Route A WPS AI local model takeover: local OpenAI-compatible gateway, native settings overlay, standalone MCP server, and Writer/Spreadsheets/Presentation/PDF support.",

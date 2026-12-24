@@ -1,9 +1,9 @@
 # WPS AI 模型接管（方案 A）— 完整项目文档（优化版）
 
-> 版本：v2.6（2026-12-24 v1.2.4 同步，覆盖 stage42–53；编年原文见 `docs\archive\WPS_AI模型接管_方案A_完整文档_编年版_20261220.md`）
+> 版本：v2.6（2026-12-24 v1.2.5 同步，覆盖 stage42–53；编年原文见 `docs\archive\WPS_AI模型接管_方案A_完整文档_编年版_20261220.md`）
 > 目标宿主：WPS Office 12.1.0.30323 个人版 x64（安装目录 `D:\Users\WPS Office\12.1.0.30323`）
 > 项目目录：`D:\AI agent\WPS AI\dsh-wps-local-ai`
-> 冻结版本：`release\v1.2.4-20261224`（MANIFEST 见目录内；前序快照 `release\v1.2.3-20261224`、`release\v1.2.2-20261223`、`release\v1.2.1-20261223`、`release\v1.2.0-20261222`、`release\v1.1.0-20261221`、`release\v1.0.0-20261220`）
+> 冻结版本：`release\v1.2.5-20261224`（MANIFEST 见目录内；前序快照 `release\v1.2.4-20261224`、`release\v1.2.3-20261224`、`release\v1.2.2-20261223`、`release\v1.2.1-20261223`、`release\v1.2.0-20261222`、`release\v1.1.0-20261221`、`release\v1.0.0-20261220`）
 
 ---
 
@@ -16,7 +16,7 @@
 回复按 WPS 期望的流式格式注回；同时通过 **MCP**（`mcp\wps-ai-mcp.mjs`）让外部 Agent（DSH / WorkBuddy / ZCode 等）
 使用同一能力读写 WPS 文档。
 
-### 0.2 当前状态（2026-12-24 v1.2.4，覆盖 stage42–53）
+### 0.2 当前状态（2026-12-24 v1.2.5，覆盖 stage42–53）
 
 | 项 | 状态 |
 |---|---|
@@ -475,8 +475,9 @@ gateway\.cache\stage42\            function_list 模板缓存（entry_cfg_687822
 hook\stage42_probe_extract.py      只读提取 bundle 内嵌默认模板（stage42 探针脚本）
 hook\stage42_scan_exports3.py      只读扫描 ksolite 权益导出（stage42 探针脚本）
 hook\verify-after-upgrade.ps1      升级后三态验证
-release\v1.2.1-20261223\           v1.2.1 冻结快照 + MANIFEST.md（当前发布）
-release\v1.2.0-20261222\           历史冻结快照 + MANIFEST.md
+release\v1.2.5-20261224\           v1.2.5 冻结快照 + MANIFEST.md（当前发布）
+release\v1.2.4-20261224\           历史冻结快照 + MANIFEST.md
+release\v1.2.3-20261224\           历史冻结快照 + MANIFEST.md
 release\v1.1.0-20261221\           历史冻结快照 + MANIFEST.md
 release\v1.0.0-20261220\           历史冻结快照 + MANIFEST.md
 gateway\.cache\ai-sessions.json    历史会话库（V5 形状）
@@ -716,8 +717,8 @@ dsh-wps-local-ai\
 ├─ mcp\                         wps-ai-mcp.mjs（v0.2.0，15 工具）+ stage36_mcp_selftest.mjs + README.md
 ├─ addins\wps|et|wpp|shared\    加载项（旧 DSH AI 侧边栏方案；默认不注册，仅 --with-addins 启用）
 ├─ hook\                        全部 hook/探针/自动化脚本 + stage24..40 验收 + selfcheck/watchdog 文件
-├─ release\v1.2.4-20261224\     v1.2.4 冻结快照（docs/gateway/hook/mcp/scripts + MANIFEST.md，当前发布）
-├─ release\v1.2.3-20261224\     v1.2.3 冻结快照（历史保留）
+├─ release\v1.2.5-20261224\     v1.2.5 冻结快照（docs/gateway/hook/mcp/scripts + MANIFEST.md，当前发布）
+├─ release\v1.2.4-20261224\     v1.2.4 冻结快照（历史保留）
 ├─ release\v1.2.2-20261223\     v1.2.2 历史快照 + MANIFEST.md
 ├─ release\v1.2.1-20261223\     v1.2.1 历史快照 + MANIFEST.md
 ├─ release\v1.2.0-20261222\     v1.2.0 历史快照 + MANIFEST.md

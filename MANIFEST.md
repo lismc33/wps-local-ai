@@ -1,67 +1,57 @@
-# dsh-wps-local-ai v1.2.4 冻结快照 MANIFEST
+# dsh-wps-local-ai v1.2.5 冻结快照 MANIFEST
 
-- 冻结时间：2026-12-24 13:05（本地时间）；基线：stage53（42-K）ext/file 本地上传协议 + 扫描件原生 UI 实机闭环 + parts 日志聚合降噪
+- 冻结时间：2026-12-24 13:26（本地时间）；基线：stage54（42-L，v1.2.5）收尾清理——README/docs 版本口径修正 + parts 聚合 upload_id=unknown 已知小项入 README 已知限制；**零行为代码改动**
 - 快照文件数：**112**（交付文件 111 + 本 MANIFEST）
 - 结构：`docs\` / `gateway\` / `hook\` / `mcp\` / `scripts\` / `install.bat` / `package.json` / `README.md` / `MANIFEST.md`
 - 排除（必须不命中，实测 **禁止文件计数=0**）：`gateway\config.json`、`*.bak*`、`*.log`、`*.jsonl`、`*.png`、`.cache`、`__pycache__`、`hook\selfcheck.json`、`hook\hook.pid`、`hook\hook.stop`、`hook\hook_watchdog.heartbeat`、任何 `*_shots*` 目录、`stage51_fixtures` 目录、`hook\archive` 目录、`legacy_probes` 目录、`release\` 自身、`_s4x_*`/`_s5x_*` 临时产物、`runtime\`（便携运行时，安装包另行分发）
-- 相对 v1.2.3 新增（2）：`gateway\stage53_extfile_upload_selftest.mjs`、`hook\stage53_acceptance.md`、`hook\stage53_diag_report.md`（交付文件数 108→111）
-- 相对 v1.2.3 修改（6）：`gateway\pdf-bridge.mjs`、`gateway\server.mjs`、`gateway\stage40_pdf_selftest.mjs`、`package.json`、`README.md`、`docs\WPS_AI模型接管_方案A_完整文档.md`（其余 102 个文件与 v1.2.3 快照逐字节一致，SHA256 相同）
+- 相对 v1.2.4 新增（0）；修改（4）：`README.md`、`package.json`、`docs\WPS_AI模型接管_方案A_完整文档.md`、`hook\stage53_acceptance.md`（其余 107 个文件与 v1.2.4 快照逐字节一致，SHA256 相同）
 
-## 一、版本内容（v1.2.3 → v1.2.4 变更摘要）
+## 一、版本内容（v1.2.4 → v1.2.5 变更摘要）
 
 | 文件 | 改动 |
 |---|---|
-| `gateway\pdf-bridge.mjs` | `/office/v5/ai/ext/file/*` 由 degraded 兜底升级为**真实本地上传协议**（uploads 登记+`chunk_size=4194304` / parts base64 分片落盘 / complete 拼接→本地 OCR 或 JS 提取→`upload_file_id` / info / cancel；`DSH_PDF_EXT_UPLOAD=0` 回退旧兜底）；`extractPdfContext` 支持按 `upload_file_id/file_id` 取本地 OCR 正文（`findPdfTextById`，30min TTL） |
-| `gateway\server.mjs` | `shouldLog` 对 `ext/file/uploads/parts` 按 upload_id+60s 窗口**聚合为 1 条摘要**（`DSH_PARTS_AGG_WINDOW_MS` 可调，退出冲刷）；其它路径日志不变 |
-| `gateway\stage53_extfile_upload_selftest.mjs` | **新增**：ext/file 协议自测 6/6（uploads 契约 / parts+complete+`pdf_ocr.log` byOcr:true / file_id 进 docsummerize prompt / 100 次 parts→≤2 条日志 / `DSH_PDF_LOCAL_OCR=0` 对照 / `DSH_PDF_EXT_UPLOAD=0` 对照） |
-| `gateway\stage40_pdf_selftest.mjs` | [5/8] 断言随 stage53 行为变更同步（uploads 返回 upload_id/chunk_size；旧 degraded 断言移至 stage53 自测 [6/6]） |
-| `package.json` | 1.2.3 → **1.2.4**；`npm run check` 37 → **38 步**（+stage53 自测 node --check） |
-| `README.md` | 版本头 v1.2.4；PDF AI 行、故障排查（ext/uploaded 序列、归档）、开关总表 +`DSH_PDF_EXT_UPLOAD`/`DSH_PARTS_AGG_WINDOW_MS`、已知限制 8 改真实状态、快照引用 |
-| `docs\WPS_AI模型接管_方案A_完整文档.md` | 版本头 v2.6；§0.2 stage53 行；新增 **§7.13 Stage 53**；§9 资产索引 v1.2.4 |
-| `hook\stage53_acceptance.md` / `hook\stage53_diag_report.md` | **新增**：验收报告（改动/协议实测/实机截图与序列/回退对照/自测与回归原文/快照）与诊断报告（shape 原文/分片行为/降噪对比/边界与未决） |
+| `README.md` | 标题/首段 v1.2.5（2026-12-24，覆盖 stage42–53）；**§一标题修正为 v1.2.5 现状口径**（原「v1.2.2 四件套…」为陈旧表述，不改任何能力行）；目录树/开关总表版本标签同步；**§六已知限制新增第 10 条：parts 聚合摘要 `upload_id=unknown`（stage53 已知小项，`gateway\server.mjs` 行为不变）**；首段冻结快照引用 `release\v1.2.5-20261224\` + stage54 收尾指引 |
+| `package.json` | 1.2.4 → **1.2.5**；`scripts.check` 仍 **38 步**（`node --check` 清单零变化） |
+| `docs\WPS_AI模型接管_方案A_完整文档.md` | 版本头 v2.6（v1.2.5 同步）；冻结版本行改 `release\v1.2.5-20261224`；§0.2 当前状态标题 v1.2.5；**§6.4 资产索引修正陈旧标注**（`release\v1.2.1-20261223\（当前发布）` → v1.2.5 当前发布 + v1.2.4/v1.2.3 历史行）；§9 目录树同步 v1.2.5；历史阶段小节 §7.9–§7.13 原文未动 |
+| `hook\stage53_acceptance.md` | **新增 §九「Stage 54 收尾」**：改动清单/口径 grep 前后对比/回归与 verify/status 原文；v1.2.4 阶段正文 §一–§八未动 |
 
-### 1.1 stage53 关键实测结论（详见 hook\stage53_acceptance.md / stage53_diag_report.md）
+### 1.1 v1.2.5 定位说明
 
-- `kaichatclient.DLL` 认 uploads 响应的 `chunk_size=4194304`：扫描件 1p **2 片**、2p **3 片**（对照 stage52 的 2528/1378 片循环）；`complete` 后走 `sessions/create → upload_url_batch → PUT → kdocs_pdf_docsummerize`，**无新端点**。
-- 实机 1p/2p 面板摘要命中夹具正文关键词；`pdf_ocr.log` 新增 `kind:"ext-upload"` 行（1p textLen=248 byOcr=true chunks=2；2p textLen=489 chunks=3）；`gateway_model_calls.jsonl` `kdocs_pdf_docsummerize` ok=true（replyLen 654/1297）。
-- 回退对照 `DSH_PDF_EXT_UPLOAD=0`：`can_use×1 → uploads×1(degraded) → 无后续请求`，面板「服务器异常，请稍后重试」（`hook\stage53_shots\03_rollback_upload_off.png`，截图不入快照）。
-- parts 日志聚合：stage52 遗留 56.36MB/45,634 行归档 `hook\archive\wps_requests.oversize-20261224.log`；stage53 实机一轮 1p 点击 jsonl 仅 14 行。
+- 本版本为**收尾清理版（stage54，42-L）**：仅文档口径修正与已知限制补录，无任何行为代码改动；`gateway\`、`hook\`（除 stage53_acceptance.md）、`mcp\`、`scripts\` 全部与 v1.2.4 逐字节一致（SHA256 相同）。
+- README §一原「v1.2.2 四件套…」标题为 stage48 时代遗留的陈旧口径（标题行已是 v1.2.4），本版修正为 v1.2.5 现状口径；docs §6.4 中 `release\v1.2.1-20261223\（当前发布）` 同为陈旧标注，一并修正。
+- stage53 未决问题 1（parts 聚合摘要 upload_id=unknown）自本版起在 README §六已知限制第 10 条可见（此前仅在 stage53 验收/诊断报告与 v1.2.4 MANIFEST §四）。
 
 ## 二、全量验证（2026-12-24 实测）
 
 | 验证 | 结果 |
 |---|---|
-| `npm run check`（工作区 38 步 node --check） | EXIT=0（version=1.2.4） |
+| `npm run check`（工作区 38 步 node --check，version=1.2.5） | EXIT=0 |
+| 工作区自测（14 个，全部 EXIT=0） | stage42 5/5、stage43 7/7、stage46_logging 4/4、stage46_pdf_local 2/2、stage47 4/4、stage49 5/5、stage50_ocr 5/5、stage50_gatewaylog PASS、stage52 4/4、stage53 6/6、stage38 7/7、stage39 8/8、stage40 8/8、stage36_mcp 6/6 |
+| `hook\verify-after-upgrade.ps1` | `SUMMARY: OK=32  RETEST=0  FAIL=0` `VERDICT: OK` |
+| `hook\status-hook.ps1`（未重启/停止任何服务） | gateway UP（pid 19644）、watchdog mode=active、runner 挂接 1764/2668/3128、selfcheck 5/7 hook points OK 0 not hit、consistency OK、polluted=0 |
+| 禁止文件复扫 | `FORBIDDEN_RESCAN files=112 hits=0` |
 | 快照内 `node --check`（40 个 .mjs/.js） | `SNAPSHOT_NODE_CHECK files=40 failed=0` |
-| 快照内 stage50_ocr_selftest | `ALL 5/5 STAGE50 OCR SELFTESTS PASSED`（EXIT=0；`DSH_PDF_OCR_PYTHON`→工作区 static-python） |
-| 快照内 stage53_extfile_upload_selftest | `ALL 6/6 STAGE53 EXT-FILE UPLOAD SELFTESTS PASSED`（EXIT=0） |
-| 快照内 stage50_gatewaylog_selftest | `STAGE50 GATEWAY-LOG MIRROR TEST PASSED`（EXIT=0） |
-| 工作区 stage42 / 43 / 46_logging / 46_pdf_local / 47 / 49 / 52 | 5/5、7/7、4/4、2/2、4/4、5/5、4/4 全 PASS（EXIT=0） |
-| 工作区 stage38 / 39 / 40 / 36_mcp | 7/7、8/8、8/8、6/6 全 PASS（EXIT=0） |
-| `hook\verify-after-upgrade.ps1` | `SUMMARY: OK=32 RETEST=0 FAIL=0` `VERDICT: OK` |
-| `status-hook`（默认模式恢复后） | gateway UP、hook/watchdog 正常、selfcheck hook points OK、consistency OK、polluted=0 |
-| `python -m py_compile hook\wps_ai_hook.py hook\stage50_ui.py` | EXIT=0 |
-| 核心 ps1/bat ASCII+CRLF | nonAscii=0、crlfOk=True（start-hook.bat/status-hook.ps1/stop-hook.ps1/hook_watchdog.ps1/verify-after-upgrade.ps1/extract-winocr.ps1/install.bat） |
-| 实机证据 | `hook\stage53_shots\01/02/03/04_*.png` 与 `_probe_*.png`（不入快照） |
+| 快照交付文件与工作区逐文件 SHA256 | 111/111 一致（0 失配） |
+| MANIFEST 行数/字节/SHA256 与磁盘逐文件核对 | 111/111 一致（0 失配） |
 
 ## 三、安全审计
 
-- ext/file 分片与 OCR 审计只写字段行（`pdf_ocr.log` 不落 OCR 全文/Cookie/token）；`wps_requests.jsonl` 头部 Cookie/token 脱敏、parts 只落聚合摘要；`gateway.log` 镜像脱敏不变。
+- 本版无代码改动，安全面与 v1.2.4 完全一致：ext/file 分片与 OCR 审计只写字段行（`pdf_ocr.log` 不落 OCR 全文/Cookie/token）；`wps_requests.jsonl` 头部 Cookie/token 脱敏、parts 只落聚合摘要；`gateway.log` 镜像脱敏不变。
 - 快照内无 `config.json` / 密钥 / 日志 / 截图 / 夹具；自测全程隔离环境变量。
 
-## 四、已知限制（沿用 v1.2.3 + stage53 更新）
+## 四、已知限制（沿用 v1.2.4；第 1 项自本版起同步收录 README §六已知限制 10）
 
-1. parts 聚合摘要的 upload_id 在 AESGCM body 下记为 `unknown`（明文解析收益低未做）。
+1. parts 聚合摘要的 upload_id 在 AESGCM body 下记为 `unknown`（明文解析收益低未做；`gateway\server.mjs` 行为不变）。
 2. ext complete 后客户端仍按官方路径重传一次（PUT /local/pdf-upload，二次 OCR ~1.7s），结果一致（客户端固有双路由，未做短路优化）。
-3. 其余沿用 v1.2.3 MANIFEST §四（OCR 误字率、多页边界、宿主限制、whatsnew、RVA 绑定 12.1.0.30323 等）。
+3. 其余沿用 v1.2.4 MANIFEST §四（OCR 误字率、多页边界、宿主限制、whatsnew、RVA 绑定 12.1.0.30323 等）。
 
 ## 五、安装 / 升级 / 回退说明
 
-- 安装：`install.bat`（便携一键）；升级：直接覆盖工作区后重跑 `hook\verify-after-upgrade.ps1`；回退：`hook\start-hook.bat stop` 即恢复官方 AI；ENT 改写回退：`DSH_ENT_REWRITE=0`；OCR 回退：`DSH_PDF_LOCAL_OCR=0`；**ext 上传协议回退：`DSH_PDF_EXT_UPLOAD=0`（v1.2.3 及更旧行为对照）**。
+- 安装：`install.bat`（便携一键）；升级：直接覆盖工作区后重跑 `hook\verify-after-upgrade.ps1`；回退：`hook\start-hook.bat stop` 即恢复官方 AI；ENT 改写回退：`DSH_ENT_REWRITE=0`；OCR 回退：`DSH_PDF_LOCAL_OCR=0`；ext 上传协议回退：`DSH_PDF_EXT_UPLOAD=0`。
 
 ## 六、文件清单（路径 / 行数 / 字节 / SHA256 前 16 位）
 
-| `docs\WPS_AI模型接管_方案A_完整文档.md` | 729 | 98339 | `C5DDA80F0FF38036` |
+| `docs\WPS_AI模型接管_方案A_完整文档.md` | 730 | 98435 | `06EDE8855C521F4D` |
 | `gateway\ai-encryption.mjs` | 221 | 10499 | `F0712515BDF31325` |
 | `gateway\config.example.json` | 23 | 488 | `3F8EB585E6AD59C9` |
 | `gateway\conversation-store.mjs` | 42 | 1360 | `F9C87A9381C396BF` |
@@ -149,7 +139,7 @@
 | `hook\stage50_acceptance.md` | 233 | 33432 | `B8E914F4B1A7203F` |
 | `hook\stage50_diag_report.md` | 66 | 6525 | `322FF502668DDA2A` |
 | `hook\stage50_ui.py` | 219 | 7893 | `7036C7AC33AF23DA` |
-| `hook\stage53_acceptance.md` | 78 | 9981 | `4A8B6050B393C1E5` |
+| `hook\stage53_acceptance.md` | 87 | 13186 | `19DAF3A7B743D545` |
 | `hook\stage53_diag_report.md` | 85 | 8043 | `FC6EB69D4E1122DE` |
 | `hook\start-hook.bat` | 89 | 4912 | `3F48CDEC44226F6A` |
 | `hook\status_tool_result.py` | 69 | 2230 | `C4D1A42AE5C8255C` |
@@ -164,8 +154,8 @@
 | `mcp\README.md` | 113 | 8612 | `BEFD5BEBE0EB15A8` |
 | `mcp\stage36_mcp_selftest.mjs` | 413 | 16226 | `A4F067FE96FE7F79` |
 | `mcp\wps-ai-mcp.mjs` | 843 | 39081 | `85132AD15B0D9EB7` |
-| `package.json` | 14 | 2177 | `3B35EE44F10A566C` |
-| `README.md` | 135 | 30137 | `DA66BC22F8294875` |
+| `package.json` | 14 | 2177 | `A3B5E8070B279108` |
+| `README.md` | 136 | 30985 | `68D739CC188B2710` |
 | `scripts\autostart-launcher.ps1` | 131 | 4551 | `F58E768C938658F5` |
 | `scripts\install-wps-addins.ps1` | 55 | 1793 | `BD37EDC4A850EB90` |
 | `scripts\setup-portable.ps1` | 496 | 19968 | `072CBDB902F0C351` |
@@ -173,12 +163,11 @@
 | `scripts\start-gateway.ps1` | 7 | 344 | `47C69F2D0240D5D4` |
 | `scripts\uninstall-wps-addins.ps1` | 16 | 541 | `F28EFBF1E815EF9A` |
 
-
 ## 七、快照校验记录（一次性核对命令输出）
 
-- 禁止文件复扫（*.bak*/*.log/*.jsonl/*.png/config.json/selfcheck.json/hook.pid/hook.stop/heartbeat/*_shots*/stage51_fixtures/hook\archive/__pycache__/.cache/legacy_probes）：**0 命中**
+- 禁止文件复扫（*.bak*/*.log/*.jsonl/*.png/config.json/selfcheck.json/hook.pid/hook.stop/heartbeat/*_shots*/stage51_fixtures/hook\archive/__pycache__/.cache/legacy_probes/_s4x_/_s5x_）：**0 命中**（`FORBIDDEN_RESCAN files=112 hits=0`）
 - 快照内 `node --check`：`SNAPSHOT_NODE_CHECK files=40 failed=0`
-- 快照内自测：stage50_ocr 5/5、stage53 6/6、stage50_gatewaylog PASS（`DSH_PDF_OCR_PYTHON` 指向工作区 static-python）
-- `package.json` version=1.2.4；README 版本头 v1.2.4；docs 含 §7.13
-- MANIFEST 路径为**单反斜杠**（与 v1.2.2 一致）；逐文件 SHA256/字节/行数与磁盘核对 0 失配
-- 生成方式：v1.2.3 快照整目录复制 → 覆盖 6 个修改文件 + 新增 3 个交付文件（复制后 SHA256 与工作区逐一核对一致）→ 重写本 MANIFEST；v1.2.3 及更早快照原样未动
+- 快照内自测基线：与 v1.2.4 相同的代码基线（SHA256 逐字节一致），v1.2.4 冻结时实测 stage50_ocr 5/5、stage53 6/6、stage50_gatewaylog PASS、快照 node --check 40 文件 0 失败；本版工作区全量 14 自测 EXIT=0（见 §二）
+- `package.json` version=**1.2.5**；README 版本头 v1.2.5；README §一为 v1.2.5 现状口径；README 已知限制含第 10 条（upload_id=unknown）；docs §0.2/冻结版本为 v1.2.5；`hook\stage53_acceptance.md` 含 §九 Stage 54 收尾
+- MANIFEST 路径为**单反斜杠**（与 v1.2.2 一致）；逐文件行数/字节/SHA256 与磁盘核对 0 失配
+- 生成方式：v1.2.4 快照整目录复制（112 文件）→ 覆盖 4 个修改文件（`README.md` / `package.json` / `docs\WPS_AI模型接管_方案A_完整文档.md` / `hook\stage53_acceptance.md`，复制后 SHA256 与工作区逐一核对一致）→ 重写本 MANIFEST；v1.2.4 及更早快照原样未动
