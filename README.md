@@ -162,6 +162,7 @@ scripts\install.cmd -Uninstall
 - **密钥仅存本地**：API Key 仅保存在本机 `gateway/config.json`（已加入 `.gitignore`，安装脚本自动收紧 ACL 为仅当前用户与 SYSTEM 可读），`/api/config` 永不返回明文密钥。
 - **不改系统与 WPS**：不修改 WPS 安装目录，不修改 `hosts`、根证书或系统代理。
 - **零账号凭据读取**：不读取、不转发 `wps_sid` 与 WPS Cookie；本机调试日志均自动脱敏。
+- **公开仓库历史脱敏说明**：历史提交（`e46a901` 及更早）仍含旧开发机路径，当前版本已全量脱敏；为保持既有发布标签与克隆兼容性，未做历史强推重写。
 
 详见 [安全与隐私模型（docs/SECURITY.md）](docs/SECURITY.md)。
 

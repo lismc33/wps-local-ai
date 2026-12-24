@@ -44,7 +44,7 @@ if "%GW_UP%"=="1" (
   echo [start] gateway already UP ^(%GATEWAY%^) - reusing, not restarting
 ) else (
   echo [start] gateway DOWN, launching node gateway\server.mjs ...
-  start "dsh-wps-gateway" /min "%NODE%" "%ROOT%\gateway\server.mjs"
+  start "wps-local-ai-gateway" /min "%NODE%" "%ROOT%\gateway\server.mjs"
   ping -n 4 127.0.0.1 >nul
   call :probe_gateway
   if "%GW_UP%"=="1" (echo [start] gateway started) else (echo [start] gateway FAILED to start, check gateway\config.json)

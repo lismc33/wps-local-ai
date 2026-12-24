@@ -12,7 +12,7 @@
 |---|---|---|---|
 | **Q1 能不能一键安装？** | **不能**（仅有零散脚本：`scripts\setup-portable.ps1` 只配环境变量、`hook\start-hook.bat` 只启停服务、`scripts\install-wps-addins.ps1` 已废弃；缺少统一预检、配置初始化、自启注册、首次配置引导和卸载入口）。 | **能**（新增单一入口 `scripts\install.cmd` → `scripts\install.ps1`；支持预检、零 npm 依赖校验、从模板初始化 `gateway\config.json` 并收紧 ACL、启动网关与 Hook/Watchdog、未配 Key 时自动打开配置页、注册用户态开机自启、运行 `hook\verify-after-upgrade.ps1`、幂等重跑、`scripts\install.cmd -Uninstall` 回退）。 | 需本机已安装 Node.js >= 20（或仓库自带 `runtime\node.exe`）；原生 WPS AI 面板接管需 Python 3.11+ 与 `frida`、`pefile`（缺失时降级为 Gateway + MCP 模式并给出精确安装命令）。 |
 | **Q2 装完并配好后，之后打开 WPS 能否直接用、不用再管？** | **部分可以，但存在断点**（`scripts\autostart-launcher.ps1` 已存在，但无自动注册入口，且 `gateway\config.json` 权限继承父目录、未收紧为仅当前用户）。 | **可以**（`scripts\install.cmd` 自动在当前用户启动文件夹注册 `WPS-Local-AI.lnk` 指向 `scripts\autostart-launcher.ps1`，免管理员权限；开机登录后静默拉起本地网关 + Hook Runner + Watchdog；Watchdog 周期性监测 WPS 进程与健康状态并自动重挂载/恢复；`gateway\config.json` 权限收紧为仅当前用户 + `SYSTEM`）。 | **唯一需手动介入的场景**：WPS Office 大版本升级后若 DLL 导出/RVA 变化，需运行一次 `powershell -NoProfile -ExecutionPolicy Bypass -File hook\verify-after-upgrade.ps1` 确认 `VERDICT: OK`（已在 `README.md` 醒目章节说明）。 |
-| **Q3 公开仓库是否有明确的使用教程与介绍说明？** | **不完整且存在敏感路径泄漏**（旧 README 偏工程背景、缺少首屏一键安装/配置入口位置/卸载说明，且公开仓库历史文件包含个人绝对路径 `C:\Users\...` / `D:\AI agent\...`、缺少 `LICENSE` 与 `docs\INSTALL.md`）。 | **有且已全量脱敏**（重写公开仓库 `README.md` 并新增 `docs\INSTALL.md`、`LICENSE`，更新 `docs\CHANGELOG.md`；Q3 清单 15 项全部覆盖；公开仓库已跟踪文件敏感扫描 0 命中）。 | 无 |
+| **Q3 公开仓库是否有明确的使用教程与介绍说明？** | **不完整且存在敏感路径泄漏**（旧 README 偏工程背景、缺少首屏一键安装/配置入口位置/卸载说明，且公开仓库历史文件包含开发机用户目录与项目绝对路径、缺少 `LICENSE` 与 `docs\INSTALL.md`）。 | **有且已全量脱敏**（重写公开仓库 `README.md` 并新增 `docs\INSTALL.md`、`LICENSE`，更新 `docs\CHANGELOG.md`；Q3 清单 15 项全部覆盖；公开仓库已跟踪文件敏感扫描 0 命中）。 | 公开仓库早期历史提交（`e46a901` 及更早）仍含旧开发机路径，已在 `README.md`「安全与隐私」明确注明。 |
 
 ---
 
@@ -44,7 +44,7 @@
 ### 2.3 公开仓库实查（改动前）
 - 原 `README.md` 缺少面向终端用户的首屏一键安装指令、设置入口位置说明、自检预期输出与卸载步骤。
 - 原公开仓库缺少根目录 `LICENSE` 与 `docs\INSTALL.md`。
-- 扫描发现部分历史文档与脚本注释中残留个人绝对路径（`C:\Users\<user>`、`D:\AI agent\...`），本轮已全部替换为占位符路径；`gateway\config.json`、`*.log`、`*.bak*`、`.cache/`、`stage55_shots` 等均未被跟踪。
+- 扫描发现部分历史文档与脚本注释中残留开发机用户目录与项目绝对路径，本轮已全部替换为占位符路径；`gateway\config.json`、`*.log`、`*.bak*`、`.cache/`、`stage55_shots` 等均未被跟踪。
 
 ---
 
@@ -167,7 +167,7 @@
 ### 4.4 公开仓库敏感扫描结果
 - 扫描范围：`git ls-files` 全部已跟踪文件（含本轮新增 `LICENSE`、`docs/INSTALL.md`、`scripts/install.cmd`、`scripts/install.ps1`、`hook/stage56_acceptance.md`）。
 - 文件名黑名单检查（`config.json`、`*.log`、`*.bak*`、`.cache`、`stage55_shots`、私有提示词）：**0 命中**。
-- 内容正则检查（非占位符 `C:\Users\...`、`D:\AI agent\...`、真实 `sk-...` 密钥、真实 `wps_sid`）：**0 命中**。
+- 内容正则检查（非占位符用户目录绝对路径、开发机项目绝对路径、真实 `sk-...` 密钥、真实 `wps_sid`）：**0 命中**。
 
 ---
 
@@ -178,3 +178,57 @@
    ```
 2. 若需完全清除本地 API Key 与日志，手动删除 `gateway\config.json` 与 `hook\*.log`。
 3. 若需恢复本轮修改前的 `scripts\autostart-launcher.ps1`，从 `scripts\autostart-launcher.ps1.bak-dsh56` 还原即可。
+
+---
+
+## 六、整改记录（Stage 56 验收整改 R1–R4）
+
+### R1：`hook/start-hook.bat` 双仓同步与 SHA256 一致性
+- 已将私有仓库最新版 `hook/start-hook.bat`（网关启动窗口标题为 `wps-local-ai-gateway`，CRLF 换行）同步至公开仓库。
+- 同步后双仓 SHA256 完全一致：
+  ```text
+  START_HOOK_PRIV_SHA256=6EF1C30BF09657AE6BF06F5C2961BA5D0904853ED1ED4E873493FDCF168F4993
+  START_HOOK_PUB_SHA256 =6EF1C30BF09657AE6BF06F5C2961BA5D0904853ED1ED4E873493FDCF168F4993
+  START_HOOK_MATCH=True
+  ```
+
+### R2：统一两仓共享文件口径（采用方案 A）与 CRLF/LF 规范化
+- **口径选择（方案 A）**：私有仓库所有与公开仓库共享的文件均统一采用占位符（`<WPS_INSTALL_DIR>` / `<PROJECT_DIR>` / `<USER_HOME>`），两仓共享文件差异由 32 个归零（`REMAINING_DIFF_COUNT=0`）。
+- **唯一非共享差异说明**：公开仓库独有 `.gitignore`、`MANIFEST.md` 两个文件；其余所有公开仓库已跟踪文件均与私有仓库逐字节一致。
+- **`.gitattributes` 与换行符统一**：两仓统一采用公开 `.gitattributes` 换行规则（`*.bat text eol=crlf`、`*.ps1 text eol=lf`）并保留私有 LFS 规则；实测验证关键文件换行符：
+  ```text
+  install.bat                          | Match=True | CRLF=20 | LF_only=0
+  hook/start-hook.bat                  | Match=True | CRLF=89 | LF_only=0
+  scripts/stage37_install_selftest.ps1 | Match=True | CRLF=0  | LF_only=149
+  hook/stage30_cleanup.ps1             | Match=True | CRLF=0  | LF_only=81
+  hook/stage32_cold.ps1                | Match=True | CRLF=0  | LF_only=93
+  hook/stage33_diag13_flow.ps1         | Match=True | CRLF=0  | LF_only=136
+  ```
+
+### R3：公开仓库历史脱敏决策与误报消除
+- **历史提交处理决策**：采用「公开说明、不强推重写历史」方案。理由：公开仓库已存在 `v1.0.0`–`v1.2.5` 共 8 个正式发布标签，强推重写会破坏既有标签校验和与外部克隆兼容性。已在双仓 `README.md`「安全与隐私」章节与本报告明确注明：**历史提交（`e46a901` 及更早）仍含旧开发机路径，当前版本已全量脱敏**。
+- **消除报告扫描误报**：已将本报告中描述性出现的个人盘符/目录示例全部改为中文文字描述；公开仓库全量 `git ls-files` 敏感词与路径扫描 **0 命中**。
+
+### R4：测试收尾规范与宿主最终生产状态原文
+- **收尾铁律**：任何「全停 → 自启恢复」实测结束后，必须触发用户启动文件夹快捷方式（`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\WPS-Local-AI.lnk`）将宿主生产实例恢复至 `gateway UP + hook attached + watchdog alive + VERDICT=OK`，严禁将宿主留在停服状态。
+- **本轮整改收尾实测原文**（`STARTUP_LNK_EXISTS=True`，个人目录已替换为 `<PROJECT_DIR>`）：
+  ```text
+  [status] gateway: UP   (http://127.0.0.1:8788)
+  [status] gateway processes: 732
+  [status] hook processes: 1 pids=16156
+  [status] watchdog processes: 1 pids=22496
+  [status] watchdog heartbeat: pid=22496 age=3s alive=True mode=active wpsRunning=True runnerPid=16156
+  [status] last runner exit: 2026-12-24 20:20:44 exit reason=graceful stop file: <PROJECT_DIR>\hook\hook.stop
+  [status] attached WPS: 3128:stage24_rewrite_3128.log, 12812:stage24_rewrite_12812.log
+  [status] P0 hits: 895   P1 hits: 0   P2 hits: 0   non-whitelist polluted: 0   P2 polluted: 0
+  [status] P2 blocked: 1   P2 polluted: 0
+  [status] selfcheck: 5 hook points OK, 0 not hit (pid=3128,12812, at=2026-12-24T21:03:20, shim=True, stalePids=)
+  [status] consistency: OK (selfcheck.pids == attachedWps == 3128,12812)
+  [status] latest tool-result: at=2026-12-21T06:39:26.583Z session=dsh-f599aca6-eab0-481b-a3bc-5a4dcb2b0ea4 tool=wps_edit_by_code ok=True len=// orderOk= newOnly= protFinal=-1 method=accept+HIDE+hide
+  ```
+- 紧接执行 `hook\verify-after-upgrade.ps1` 结果：
+  ```text
+  === SUMMARY: OK=32  RETEST=0  FAIL=0 ===
+  VERDICT: OK
+  VERIFY_EXIT=0
+  ```
