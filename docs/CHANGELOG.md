@@ -3,6 +3,19 @@
 > 版本号与 GitHub Releases / `release/v*/MANIFEST.md` 一一对应；每版冻结快照见主工作区 `release/` 目录。
 > 详细阶段验收：`hook/stageNN_acceptance.md`；设计演进：`docs/WPS_AI模型接管_方案A_完整文档.md` §7.9–§7.13。
 
+## [未发布] — stage58（2026-12-25）
+
+### 改进 / 修复
+- **WPS 原生底部状态栏可行性实查**：
+  - 通过 Win32 窗口枚举与 UI Automation 实测确认，WPS 底部状态栏（`MsoCommandBarDock` / `KxWpsStatusBar`，`FrameworkId=Qt`，高度 24px）为纯原生 Qt 控件，不含 CEF/WebView 与 DOM，不具备在不改动 WPS 安装目录前提下原生嵌入 HTML/JS 入口的条件。
+- **四端「⚙ API 设置」入口统一收拢至 WebView 底部安全区**：
+  - `gateway/settings-overlay.js` 与 `hook/stage31_network.js`（`cspSettingsLoader`）彻底移除所有 WebView 顶部的蓝色提示条（`.dsh-api-banner`），不再在顶部占位或遮挡首行文字。
+  - 每端主面板统一仅保留一条 **32px 底部安全区状态栏**（左侧状态点+当前模型名，右侧同一组 `📋 复制` + `⚙ API 设置` + `‹` 收起按钮），并通过 `html[data-dsh-dock="bottom"]` 预留 32px 底部空间，使 `lingxi.wps.cn` 等面板的底部输入框与发送按钮整体上移，零遮挡。
+  - 浮动弹窗/小窗口形态（如 Word「AI 全文总结」`karticlewebcloudsummary`、Excel「AI 表格助手」浮窗、`popup/dialog/widget` 或视口 `h < 540 || w < 240`）自动隐藏入口，彻底消除弹窗内双入口与底部按钮遮挡；用户仍可在主面板底栏或独立设置页 `http://127.0.0.1:8788/api/ui/config`（`scripts\open-model-settings.cmd`）打开设置。
+  - 白名单补齐 `kproofread` 主页面（`index/check/review.html`），并实机验证 Word / Excel / PPT / PDF 四端主面板、弹窗及设置弹窗测试连接/热重载保存全链路。
+
+---
+
 ## [未发布] — stage57（2026-12-25）
 
 ### 修复 / 新增

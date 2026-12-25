@@ -27,13 +27,13 @@ curl http://127.0.0.1:8788/api/health
 ```
 
 - 状态里 gateway UP、watchdog 心跳正常、无黄色告警；
-- 打开 WPS AI 面板顶部出现蓝色 `⚙ API 设置：<模型名>` 提示条、右下角出现蓝色 `⚙ API 设置` 按钮；
+- 打开 WPS AI 主面板，底部状态栏区域出现统一底栏（左侧模型状态点 + 右侧 `📋 复制` 与蓝色 `⚙ API 设置` 按钮），顶部无遮挡条；
 - 触发一次生成后查看 `hook\gateway_model_calls.jsonl`，应出现 `{path, model, ms, ok:true, replyLen}` 新行；
 - `hook\wps_requests.jsonl` 能看到对应请求（头部脱敏）。
 
 **Q4b. 顶部「DSH AI」标签去哪了？API 设置到底在哪？**
-「DSH AI」是旧版加载项（`publish.xml` + `addins\` 的 Ribbon 侧边栏），自 stage55 起已移除并归档，旧侧边栏从未提供 API 设置。现在设置 API 的入口有 3 个（任一即可）：
-1. **WPS 原生 AI 面板**（含新版右侧「WPS AI 帮你创作」`lingxi.wps.cn` 以及 Word / Excel / PPT / PDF 原生 AI 面板）：面板顶部蓝色提示条 `⚙ API 设置：<模型名>`（未配置时为橙色提醒），或面板右下角蓝色 `⚙ API 设置` 按钮；点击即打开设置浮层（`lingxi.wps.cn` / `aippt.wps.cn` 通过回环 `iframe` `/api/ui/config?embed=1` 绕过严格 CSP）。
+「DSH AI」是旧版加载项（`publish.xml` + `addins\` 的 Ribbon 侧边栏），自 stage55 起已移除并归档，旧侧边栏从未提供 API 设置。自 stage58 起，所有 WebView 顶部蓝色提示条也已移除，入口统一收拢为 3 个不遮挡的位置（任一即可）：
+1. **WPS 原生 AI 主面板底部状态栏**（含右侧「WPS AI 帮你创作」`lingxi.wps.cn`、Word / Excel / PPT / PDF 原生 AI 主面板）：固定在 WebView 底部 32px 安全区右侧的 `⚙ API 设置` 按钮（未配置时呈橙色提醒，支持 `‹` 收起；`lingxi.wps.cn` / `aippt.wps.cn` 通过回环 `iframe` `/api/ui/config?embed=1` 绕过严格 CSP）。为避免遮挡内容与原生底部按钮，浮动小窗口/弹窗（如 Word「AI 全文总结」、Excel「AI 表格助手」浮窗）以及原生 Qt 弹窗（如 Word「AI 校对」窗口）会自动隐藏/不显示该入口，请在主面板底栏或独立设置页打开。
 2. **独立设置页**：浏览器打开 `http://127.0.0.1:8788/api/ui/config`，或运行 `scripts\open-model-settings.cmd`（网关未启动时会提示先 `hook\start-hook.bat start`）。
 3. **命令行 / MCP**：`POST /api/config`、编辑 `gateway/config.json` 后重启网关，或 MCP 工具 `wps_ai_settings(action="update", ...)`。
 
@@ -52,7 +52,7 @@ curl http://127.0.0.1:8788/api/health
 任何 **OpenAI 兼容** `/chat/completions` 与 `/models` 接口：Ollama、LM Studio、vLLM、llama.cpp server、以及各类云端 OpenAI 兼容 API。`baseUrl` 以 `/v1` 结尾（如 `http://127.0.0.1:11434/v1`）。`provider: "echo"` 是内置测试桩，不调用上游。
 
 **Q9. 怎么改模型配置？**
-推荐在 WPS 原生 AI 面板里改：面板顶部蓝色提示条 `⚙ API 设置：<模型名>` 或右下角蓝色 `⚙ API 设置` 按钮（Word / Excel / PPT / PDF 面板均有），可测试连接、拉取模型列表、保存并立即生效；也可以打开独立设置页 `http://127.0.0.1:8788/api/ui/config`（或运行 `scripts\open-model-settings.cmd`），或用 `POST /api/config`、直接编辑 `gateway/config.json` 后重启网关。热重载无需重启 WPS。
+推荐在 WPS 原生 AI 主面板底部状态栏的蓝色 `⚙ API 设置` 按钮里修改（Word / Excel / PPT / PDF 主面板与 `lingxi.wps.cn` 位置样式一致），可测试连接、拉取模型列表、保存并立即生效；也可以打开独立设置页 `http://127.0.0.1:8788/api/ui/config`（或运行 `scripts\open-model-settings.cmd`），或用 `POST /api/config`、直接编辑 `gateway/config.json` 后重启网关。热重载无需重启 WPS。
 
 **Q10. 模型回答很慢 / 超时？**
 确认上游服务本身可用（`POST /api/config/test` 看 `latencyMs`）；本机小模型建议先测 `GET /v1/chat/completions`；OCR 扫描件总预算 20s、默认前 6 页，可用 `DSH_PDF_OCR_TIMEOUT_MS` / `DSH_PDF_OCR_MAX_PAGES` 调整。
@@ -84,7 +84,7 @@ v1.2.1 起已修复：网关返回纯 JS `function Macro(){...}`（无围栏、�
 日志聚合器不解密 AESGCM 加密的 parts body，只按时间窗统计条数与字节数；不影响业务与 `parts_count/bytes_total` 统计。属已知小项（README 已知限制 10）。
 
 **Q19. 消息「复制」按钮在哪？**
-cowork 模式宿主没有原生复制入口（#8）。已通过面板右下角 `📋 复制` 按钮及 `⚙ API 设置` 浮层内的「复制本次结果」按钮（`GET /api/last-reply`）缓解。
+cowork 模式宿主没有原生复制入口（#8）。已通过主面板底部状态栏的 `📋 复制` 按钮（与 `⚙ API 设置` 同一组，位于 32px 底部安全区，不遮挡原生按钮）及 `⚙ API 设置` 浮层内的「复制本次结果」按钮（`GET /api/last-reply`）缓解。
 
 ## 安全与隐私
 
