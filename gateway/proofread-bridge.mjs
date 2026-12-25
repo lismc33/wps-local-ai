@@ -315,7 +315,7 @@ function normalizeToNativeItems(revisions, text, sceneCode, proofId, opts = {}) 
     punctuation: ["commCheck", "常规检查", "AI_Punctuation", "标点符号"],
     grammar: ["commCheck", "常规检查", "AI_Grammar", "语法错误"],
     english: ["enCheck", "英文校对", "AI_English", "英文错误"],
-    official_format: ["officialCheck", "公文校对", "AI_Official", "公文规范"]
+    official_format: ["L1_Official", "公文校对", "AI_Official", "公文规范"]
   };
   for (const r of revisions) {
     if (!r || typeof r !== "object") continue;
@@ -565,6 +565,10 @@ export async function handleProofreadAi(req, res, pathname, deps) {
     if (pathname === "/api/v2/proofread/ai/stream") {
       const elements = extractAiStreamElements(body);
       const sceneCode = String(body?.scene_code || "doc_check");
+      const proofScope = String(req.headers["x-proof-scope"] || "").toLowerCase();
+      const proofMode = String(req.headers["x-proof-mode"] || "");
+      const isOfficial = /official|gov/i.test(proofScope) || /official|gov/i.test(sceneCode);
+      const isEnglish = !isOfficial && (/english/i.test(proofScope) || /english/i.test(sceneCode));
       const requestId = String(body?.request_id || makeId("req"));
       const traceId = String(body?.trace_id || makeId("trace"));
       const docName = String(body?.doc_name || "");
@@ -581,12 +585,18 @@ export async function handleProofreadAi(req, res, pathname, deps) {
       const pingTimer = setInterval(() => writeSsePing(res), 3000);
       const allItems = [];
       let modelName = "local-model";
+      const modeHint = isOfficial
+        ? "【当前模式：公文校对】请重点按《党政机关公文处理工作条例》与 GB/T 9704 核查：1）文种误用（如通知/报告/请示/函混淆，如“通知”误用“特此报告”应改为“特此通知”）；2）标题、主送机关、发文字号、落款及标点规范（如缺“的”、书名号/冒号/顿号误用）；3）公文称谓、数字、时间、语病与错别字。请将公文类问题标注 type=\"official_format\"，错别字/标点/语病标注对应 type，并确保 error_word 精确出现在原文中。"
+        : (isEnglish
+          ? "【当前模式：英文校对】请重点核查英文拼写、主谓一致、时态、单复数、冠词、介词与搭配错误（标注 type=\"english\"），同时兼顾文中的中文错别字与语法错误。"
+          : "");
       try {
         for (const el of elements) {
           let items = [];
           try {
             const userContent = [
               `文档=${docName}`,
+              modeHint,
               el.elementType === "heading" ? `（标题 heading_level=${el.headingLevel ?? ""}）` : "",
               '请严格只输出一个 JSON 数组（不要输出 Markdown 表格或任何其他文字），格式：[{"error_word":"原文错误词","candidate_list":["正确词"],"explain":"简短原因","type":"typo|punctuation|grammar|english|official_format"}]。无错误输出 []。',
               `待校对片段：\n${el.text}`
@@ -595,7 +605,7 @@ export async function handleProofreadAi(req, res, pathname, deps) {
             modelName = mn;
             const revs = extractRevisions(reply) || [];
             items = normalizeToNativeItems(revs, el.text, sceneCode, el.proofId);
-            if (typeof deps.log === "function") deps.log(`ai/stream el=${el.proofId} textLen=${el.text.length} replyLen=${reply.length} parsed=${revs.length} mapped=${items.length}`);
+            if (typeof deps.log === "function") deps.log(`ai/stream el=${el.proofId} scope=${proofScope || "-"} textLen=${el.text.length} replyLen=${reply.length} parsed=${revs.length} mapped=${items.length}`);
           } catch (e) {
             if (typeof deps.log === "function") deps.log(`ai/stream element error: ${String(e && e.message).slice(0, 160)}`);
           }
@@ -634,7 +644,7 @@ export async function handleProofreadAi(req, res, pathname, deps) {
         error_count: allItems.length,
         privilege_info: { auth_mode: "none", limit_msg: "" }
       });
-      if (typeof deps.log === "function") deps.log(`ai/stream scene=${sceneCode} elements=${elements.length} items=${allItems.length} model=${modelName}`);
+      if (typeof deps.log === "function") deps.log(`ai/stream scene=${sceneCode} scope=${proofScope || "-"} mode=${proofMode || "-"} elements=${elements.length} items=${allItems.length} model=${modelName}`);
       return res.end();
     }
 
@@ -676,7 +686,7 @@ export async function handleProofreadAi(req, res, pathname, deps) {
         { ability: "AI_Word", ability_name: "字词错误", company_only: false, is_ai: true, enable: true, tip: "", is_deep_proofread: false, lang: "zh", lang_name: "中文", group: "commCheck", group_name: "常规检查", label: "commCheck" },
         { ability: "AI_Punctuation", ability_name: "标点符号", company_only: false, is_ai: true, enable: true, tip: "", is_deep_proofread: false, lang: "zh", lang_name: "中文", group: "commCheck", group_name: "常规检查", label: "commCheck" },
         { ability: "AI_Grammar", ability_name: "语法错误", company_only: false, is_ai: true, enable: true, tip: "", is_deep_proofread: false, lang: "zh", lang_name: "中文", group: "commCheck", group_name: "常规检查", label: "commCheck" },
-        { ability: "AI_Official", ability_name: "公文规范", company_only: false, is_ai: true, enable: true, tip: "", is_deep_proofread: false, lang: "zh", lang_name: "中文", group: "officialCheck", group_name: "公文校对", label: "officialCheck" },
+        { ability: "AI_Official", ability_name: "公文规范", company_only: false, is_ai: true, enable: true, tip: "", is_deep_proofread: false, lang: "zh_CN", lang_name: "中文", group: "L1_Official", group_name: "公文校对", label: "govCheck" },
         { ability: "AI_English", ability_name: "英文错误", company_only: false, is_ai: true, enable: true, tip: "", is_deep_proofread: false, lang: "en", lang_name: "英文", group: "enCheck", group_name: "英文校对", label: "enCheck" }
       ];
       const cfgPayload = {

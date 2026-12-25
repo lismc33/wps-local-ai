@@ -1086,6 +1086,50 @@ function installProofreadPrivilegeBypass() {
         log('[P0 PROOFREAD-TIANCE] decryptData attach fail: ' + e.message);
     }
 
+    /* stage59-C：消除校对面板逐条会员遮罩（hm-lead-card / paster showMask / tips-bar / 一键修正 VIP）。
+     * kproofread 前端 index.js + paster.js 均通过 kproofreadcmd.dll 导出的
+     * isFeatureEnabled("ValueAdded") / isFeatureSupported("ValueAdded") 读取 isValueAddedSupported；
+     * 仅对 feature === "ValueAdded" 返回 0，其余所有校对特性（AI/公文/英文/深度解释等）原样透传。 */
+    var featExports = [
+        { short: 'isFeatureEnabled', exp: '?isFeatureEnabled@KProofreadCmdInterface@@YA_NAEBVQString@kso_qt@@@Z' },
+        { short: 'isFeatureSupported', exp: '?isFeatureSupported@KProofreadCmdInterface@@YA_NAEBVQString@kso_qt@@@Z' }
+    ];
+    for (var fi = 0; fi < featExports.length; fi++) {
+        (function (spec) {
+            try {
+                var expAddr = mod.findExportByName(spec.exp);
+                if (!expAddr) return;
+                var target = expAddr;
+                try {
+                    if (expAddr.readU8() === 0xe9) {
+                        target = expAddr.add(5).add(expAddr.add(1).readS32());
+                    }
+                } catch (e) {}
+                var vaHits = 0;
+                Interceptor.attach(target, {
+                    onEnter: function (a) {
+                        try { this.__feat = readQStr(a[0]); } catch (e) { this.__feat = null; }
+                    },
+                    onLeave: function (retval) {
+                        try {
+                            if (this.__feat === 'ValueAdded') {
+                                var orig = retval.toInt32() & 0xff;
+                                retval.replace(ptr(0));
+                                vaHits++;
+                                if (vaHits <= 40 || (vaHits % 50) === 0) {
+                                    log('[P0 PROOFREAD-ENT] ' + spec.short + '(ValueAdded) orig=' + orig + ' -> 0 (hit=' + vaHits + ')');
+                                }
+                            }
+                        } catch (e) {}
+                    }
+                });
+                log('[P0 PROOFREAD-TIANCE] hooked kproofreadcmd.dll!' + spec.short + ' (export+0x' + target.sub(mod.base).toString(16) + ')');
+            } catch (e) {
+                log('[P0 PROOFREAD-TIANCE] ' + spec.short + ' attach fail: ' + e.message);
+            }
+        })(featExports[fi]);
+    }
+
     return _proofreadBypass.hasPriv || _proofreadBypass.isTrial;
 }
 
