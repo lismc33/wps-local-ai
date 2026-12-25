@@ -46,11 +46,13 @@
 
 var GATEWAY = 'http://127.0.0.1:8788';
 var REWRITE_SERVICES = { 'aiapichatserver': 1, 'aiapichatserverv5': 1 };
-var SCOPED_REWRITE_SERVICES = { 'personalaibus': 1, 'personalaibuskdocs': 1, 'vas': 1 };
+var SCOPED_REWRITE_SERVICES = { 'personalaibus': 1, 'personalaibuskdocs': 1, 'vas': 1, 'vaf': 1 };
 /* stage59：校对插件（kproofreadcmd*.dll 公文/英文校对 /api/v2/proofread/ai/stream、
  * kwpsaiwritingsuggest.dll 基础校对 /office/v5/ai/aigc/text/correct 经 kaichatclient 的
- * personalaibus 域调用）同样限定调用方白名单后改写到网关；account / drivekdocscn 污染守卫不变。 */
+ * personalaibus 域调用）同样限定调用方白名单后改写到网关；account / drivekdocscn 污染守卫不变。
+ * stage59-B：vaf（https://vaf.wps.cn/proxy -> /doc-inspect/api/v2/proofread/*）仅对 kproofread*.dll 改写。 */
 var SCOPED_REWRITE_CALLERS = { 'kcopilotentrylite.dll': 1, 'kproofreadcmd.dll': 1, 'kproofreadcmdwps.dll': 1, 'kproofreadcmdpdf.dll': 1, 'kproofreadcmdwpp.dll': 1, 'kproofreadcmdet.dll': 1, 'kproofread.dll': 1, 'kwpsaiwritingsuggest.dll': 1 };
+var VAF_REWRITE_CALLERS = { 'kproofreadcmd.dll': 1, 'kproofreadcmdwps.dll': 1, 'kproofreadcmdpdf.dll': 1, 'kproofreadcmdwpp.dll': 1, 'kproofreadcmdet.dll': 1, 'kproofread.dll': 1 };
 var SCOPED_REWRITE_CALLER = 'kcopilotentrylite.dll';
 
 var OFFICIAL_AI_URLS = {
@@ -947,6 +949,146 @@ function safeRewrite(sret, newStr) {
     return null;
 }
 
+/* ---------------- stage59-B：kproofreadcmd.dll 本地校对权益 / tiance 放行 ----------------
+ * 仅在 ENT_REWRITE=true 且目标进程加载 kproofreadcmd.dll 时挂载，不影响 WPS 其它模块/插件。
+ * - KProofreadAuth::hasDocCheckPrivilege (RVA 0xc3610)：start_fix (0xcfe60)、getPayModel (0xc70d0)、
+ *   isFeatureEnabled (0x8e170) 等 20 处主判定门控，放行返回 1（走本地校对/Rights，不再弹「权益提示」）。
+ * - KProofreadPayModelManager::isTrialPayModel (RVA 0xc7360)：Qt metacall 判定，放行返回 1（Trial 档，
+ *   绕过 tiance 无本地数据时的 all-front-pay 兜底）。
+ * 先校验 prologue + 关键特征字节，若小版本偏移微调则自动在 kproofreadcmd.dll 内 pattern 扫描定位。 */
+var _proofreadBypass = { installed: false, hasPriv: false, isTrial: false, privHits: 0, trialHits: 0 };
+
+function matchBytesAt(addr, expected) {
+    try {
+        var buf = addr.readByteArray(expected.length);
+        if (!buf) return false;
+        var u8 = new Uint8Array(buf);
+        for (var i = 0; i < expected.length; i++) {
+            if (u8[i] !== expected[i]) return false;
+        }
+        return true;
+    } catch (e) { return false; }
+}
+
+function findProofreadFn(mod, rva, headBytes, tailOff, tailBytes, scanPattern) {
+    try {
+        var cand = mod.base.add(rva);
+        if (matchBytesAt(cand, headBytes) && matchBytesAt(cand.add(tailOff), tailBytes)) {
+            return { addr: cand, via: 'rva+0x' + rva.toString(16) };
+        }
+    } catch (e) {}
+    try {
+        var hits = Memory.scanSync(mod.base, mod.size, scanPattern);
+        if (hits && hits.length > 0) {
+            return { addr: hits[0].address, via: 'scan+0x' + hits[0].address.sub(mod.base).toString(16) };
+        }
+    } catch (e) {}
+    return null;
+}
+
+function installProofreadPrivilegeBypass() {
+    if (!ENT_REWRITE || _proofreadBypass.installed) return _proofreadBypass.installed;
+    var mod = null;
+    try { mod = Process.findModuleByName('kproofreadcmd.dll'); } catch (e) {}
+    if (!mod) return false;
+    _proofreadBypass.installed = true;
+
+    try {
+        var privFn = findProofreadFn(
+            mod, 0xc3610,
+            [0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xd9, 0xe8],
+            0x0e, [0x83, 0xf8, 0x01, 0x75, 0x06],
+            '40 53 48 83 ec 20 48 8b d9 e8 ?? ?? ?? ?? 83 f8 01 75 06 48 83 c4 20 5b c3 ba 09 00 00 00 48 8d'
+        );
+        if (privFn) {
+            Interceptor.attach(privFn.addr, {
+                onLeave: function (retval) {
+                    try {
+                        var orig = retval.toInt32() & 0xff;
+                        retval.replace(ptr(1));
+                        _proofreadBypass.privHits++;
+                        if (_proofreadBypass.privHits <= 40 || (_proofreadBypass.privHits % 50) === 0) {
+                            log('[P0 PROOFREAD-ENT] hasDocCheckPrivilege orig=' + orig + ' -> 1 (hit=' + _proofreadBypass.privHits + ')');
+                        }
+                    } catch (e) {}
+                }
+            });
+            _proofreadBypass.hasPriv = true;
+            log('[P0 PROOFREAD-TIANCE] hooked kproofreadcmd.dll!hasDocCheckPrivilege (' + privFn.via + ')');
+        } else {
+            log('[P0 PROOFREAD-TIANCE] hasDocCheckPrivilege signature not found in kproofreadcmd.dll');
+        }
+    } catch (e) {
+        log('[P0 PROOFREAD-TIANCE] hasDocCheckPrivilege attach fail: ' + e.message);
+    }
+
+    try {
+        var trialFn = findProofreadFn(
+            mod, 0xc7360,
+            [0x48, 0x83, 0xec, 0x28, 0x48, 0x8b, 0x49, 0x10, 0xe8],
+            0x1a, [0xb9, 0x38, 0x6e, 0x00, 0x00],
+            '48 83 ec 28 48 8b 49 10 e8 ?? ?? ?? ?? 48 85 c0 74 19 8b 40 20 83 f8 0e 77 11 b9 38 6e 00 00'
+        );
+        if (trialFn) {
+            Interceptor.attach(trialFn.addr, {
+                onLeave: function (retval) {
+                    try {
+                        var orig = retval.toInt32() & 0xff;
+                        retval.replace(ptr(1));
+                        _proofreadBypass.trialHits++;
+                        if (_proofreadBypass.trialHits <= 40 || (_proofreadBypass.trialHits % 50) === 0) {
+                            log('[P0 PROOFREAD-TIANCE] isTrialPayModel orig=' + orig + ' -> 1 (hit=' + _proofreadBypass.trialHits + ')');
+                        }
+                    } catch (e) {}
+                }
+            });
+            _proofreadBypass.isTrial = true;
+            log('[P0 PROOFREAD-TIANCE] hooked kproofreadcmd.dll!isTrialPayModel (' + trialFn.via + ')');
+        } else {
+            log('[P0 PROOFREAD-TIANCE] isTrialPayModel signature not found in kproofreadcmd.dll');
+        }
+    } catch (e) {
+        log('[P0 PROOFREAD-TIANCE] isTrialPayModel attach fail: ' + e.message);
+    }
+
+    try {
+        var decFn = findProofreadFn(
+            mod, 0xa18b0,
+            [0x48, 0x89, 0x5c, 0x24, 0x10, 0x55, 0x56, 0x57, 0x48, 0x83, 0xec, 0x20],
+            0x0c, [0x49, 0x8b, 0xe8, 0x48, 0x8b, 0xf2, 0x48, 0x8b, 0xf9],
+            '48 89 5c 24 10 55 56 57 48 83 ec 20 49 8b e8 48 8b f2 48 8b f9 48 8d 4c 24 40 ff 15'
+        );
+        if (decFn) {
+            var decHits = 0;
+            Interceptor.attach(decFn.addr, {
+                onEnter: function (a) {
+                    try {
+                        this.__inStr = readQStr(a[1]);
+                        this.__outPtr = a[2];
+                    } catch (e) { this.__inStr = null; this.__outPtr = null; }
+                },
+                onLeave: function (retval) {
+                    try {
+                        if ((retval.toInt32() & 0xff) !== 0) return;
+                        var s = this.__inStr;
+                        if (!s || (s.charAt(0) !== '{' && s.charAt(0) !== '[')) return;
+                        if (this.__outPtr && safeRewrite(this.__outPtr, s)) {
+                            retval.replace(ptr(1));
+                            decHits++;
+                            if (decHits <= 30) log('[P0 PROOFREAD-CRYPTO] plaintext JSON passthru len=' + s.length + ' (hit=' + decHits + ')');
+                        }
+                    } catch (e) {}
+                }
+            });
+            log('[P0 PROOFREAD-TIANCE] hooked kproofreadcmd.dll!decryptData (' + decFn.via + ')');
+        }
+    } catch (e) {
+        log('[P0 PROOFREAD-TIANCE] decryptData attach fail: ' + e.message);
+    }
+
+    return _proofreadBypass.hasPriv || _proofreadBypass.isTrial;
+}
+
 /* ---------------- 安装 ---------------- */
 var hitCount = 0;
 var logCount = 0;
@@ -996,6 +1138,9 @@ function install() {
                         }
                     }
                 } catch (e) {}
+                if (ENT_REWRITE && !_proofreadBypass.installed && this.retMod && this.retMod.indexOf('kproofread') === 0) {
+                    installProofreadPrivilegeBypass();
+                }
             }
         },
         onLeave: function () {
@@ -1009,7 +1154,7 @@ function install() {
                     } else {
                         log('[P0 REWRITE-FAIL] ' + svc + ' 改写失败，保留原值（回退官方链路）');
                     }
-                } else if (ENT_REWRITE && svc && SCOPED_REWRITE_SERVICES[svc] === 1 && this.retMod && SCOPED_REWRITE_CALLERS[this.retMod] === 1) {
+                } else if (ENT_REWRITE && svc && SCOPED_REWRITE_SERVICES[svc] === 1 && this.retMod && (svc === 'vaf' ? VAF_REWRITE_CALLERS[this.retMod] === 1 : SCOPED_REWRITE_CALLERS[this.retMod] === 1)) {
                     var entHow = safeRewrite(this.sret, GATEWAY);
                     if (entHow) {
                         hitCount++;
@@ -1110,6 +1255,17 @@ function install() {
             log('P2c skipped (ksolitejsapi.dll not loaded)');
         }
     } catch (e) { log('hook 0x33d40 fail: ' + e.message); p2cok = false; }
+
+    /* stage59-B：kproofreadcmd.dll 懒加载监听（校对权益 / tiance 放行） */
+    if (ENT_REWRITE) {
+        if (!installProofreadPrivilegeBypass()) {
+            var prTimer = setInterval(function () {
+                try {
+                    if (_proofreadBypass.installed || installProofreadPrivilegeBypass()) clearInterval(prTimer);
+                } catch (e) {}
+            }, 1000);
+        }
+    }
 
     /* stage42/44 ENT DIAG：只读诊断（不改 WPS 行为；安装在 ksolite 就绪后的 install() 内部） */
     if (ENT_DIAG) installEntDiag(KS);

@@ -912,10 +912,14 @@ async function readJsonSafe(req) {
   }
 }
 
-async function readText(req) {
+async function readBuffer(req) {
   const chunks = [];
   for await (const c of (req.__tee || req)) chunks.push(c);
-  return Buffer.concat(chunks).toString("utf8");
+  return Buffer.concat(chunks);
+}
+
+async function readText(req) {
+  return (await readBuffer(req)).toString("utf8");
 }
 
 /* ---------- WPS AI completions/compose 兼容端点（阶段 1 换脑用） ----------
@@ -1881,6 +1885,7 @@ const server = http.createServer(async (req, res) => {
         getModel: () => selectedModel({ modelProfile: process.env.DSH_COWORK_MODEL_PROFILE || "api" }),
         decryptRequest,
         encryptResponse,
+        readBuffer,
         readText,
         sendJson,
         log: (m) => console.log(`[proofread-bridge] ${m}`)
@@ -1896,6 +1901,7 @@ const server = http.createServer(async (req, res) => {
         getModel: () => selectedModel({ modelProfile: process.env.DSH_COWORK_MODEL_PROFILE || "api" }),
         decryptRequest,
         encryptResponse,
+        readBuffer,
         readText,
         sendJson,
         recordLastReply
@@ -1925,6 +1931,7 @@ const server = http.createServer(async (req, res) => {
         getModel: () => selectedModel({ modelProfile: process.env.DSH_COWORK_MODEL_PROFILE || "api" }),
         decryptRequest,
         encryptResponse,
+        readBuffer,
         readText,
         sendJson,
         recordLastReply

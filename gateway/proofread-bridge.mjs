@@ -54,26 +54,35 @@
  * 日志脱敏：不打印正文；model_calls 由 server.mjs callModelLogged 统一落盘。
  */
 
+import { gunzipSync } from "node:zlib";
 import { makeProofreadErrorId } from "./proofread-util.mjs";
 
 /* ---------------- 路由判定 ---------------- */
 
 const PROOFREAD_INTENTION_RE = /doccorrect|aispellcheck|proofread|official_review|greview|ai_spellcheck|proactive_correct|text_correct/i;
 
+export function normalizeProofreadPath(pathname) {
+  let p = String(pathname || "");
+  if (p.startsWith("/proxy/doc-inspect/")) p = p.slice("/proxy/doc-inspect".length);
+  else if (p.startsWith("/doc-inspect/")) p = p.slice("/doc-inspect".length);
+  return p;
+}
+
 export function isProofreadAiPath(pathname) {
+  const p = normalizeProofreadPath(pathname);
   return (
-    pathname === "/office/v5/ai/aigc/text/correct" ||
-    pathname === "/office/v5/ai/aigc/text/proofread" ||
-    pathname === "/office/v5/ai/aigc/completions/decision" ||
-    pathname === "/office/v5/ai/aigc/completions/correct" || // 注意：正确路由在 pdf-bridge 之前由 server.mjs 判定顺序保证
-    pathname === "/api/v2/proofread/ai/stream" ||
-    pathname === "/api/v2/proofread/ai/cancel" ||
-    pathname === "/api/v2/proofread/search" ||
-    pathname === "/api/v2/proofread/update" ||
-    pathname === "/api/v2/proofread/words" ||
-    pathname === "/api/v2/proofread/default-config" ||
-    pathname === "/api/v2/proofread/feedback" ||
-    pathname === "/api/v2/proofread/ai/explain"
+    p === "/office/v5/ai/aigc/text/correct" ||
+    p === "/office/v5/ai/aigc/text/proofread" ||
+    p === "/office/v5/ai/aigc/completions/decision" ||
+    p === "/office/v5/ai/aigc/completions/correct" || // 注意：正确路由在 pdf-bridge 之前由 server.mjs 判定顺序保证
+    p === "/api/v2/proofread/ai/stream" ||
+    p === "/api/v2/proofread/ai/cancel" ||
+    p === "/api/v2/proofread/search" ||
+    p === "/api/v2/proofread/update" ||
+    p === "/api/v2/proofread/words" ||
+    p === "/api/v2/proofread/default-config" ||
+    p === "/api/v2/proofread/feedback" ||
+    p === "/api/v2/proofread/ai/explain"
   );
 }
 
@@ -110,9 +119,22 @@ function writeSseHeaders(res) {
   });
 }
 
-function writeSseData(res, obj) {
+function writeSseEvent(res, eventType, payload) {
   try {
-    res.write(`data: ${JSON.stringify(obj)}\n\n`);
+    /* stage59-B 静态实测（kproofreadcmd.dll 0xaa2d8..0xaa34b）：
+     * 正常 SSE 帧顶层不能带 "code" 键（带 "code" 会跳 0xad69d 报错分支）；
+     * 顶层放 event_type + data（data 内同时保留 event_type 兼容既有自测）。 */
+    const frame = {
+      event_type: eventType,
+      data: { event_type: eventType, ...payload }
+    };
+    res.write(`event: ${eventType}\ndata: ${JSON.stringify(frame)}\n\n`);
+  } catch { /* client gone */ }
+}
+
+function writeSsePing(res) {
+  try {
+    res.write("event: ping\ndata: {}\n\n");
   } catch { /* client gone */ }
 }
 
@@ -137,7 +159,41 @@ function parseJsonLoose(text) {
   return null;
 }
 
-/** 从模型回复中提取修订 JSON 数组（容错：包裹对象 / 数组 / 单对象）。 */
+/** 兜底解析模型输出的 Markdown 表格（如 | 原文 | 问题 | 修改 | 或 | 原文 | 修改 | 说明 |）。 */
+function extractRevisionsFromMarkdownTable(reply) {
+  const lines = String(reply || "").split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("|") && l.endsWith("|"));
+  if (lines.length < 3) return null;
+  const splitRow = (row) => row.slice(1, -1).split("|").map((c) => c.trim());
+  const header = splitRow(lines[0]).map((h) => h.toLowerCase());
+  const errCol = header.findIndex((h) => /原文|错误|错词|原词|error|wrong|original/.test(h));
+  const fixCol = header.findIndex((h) => /修改|建议|正确|改正|更正|替换|suggest|correct|fix/.test(h));
+  const expCol = header.findIndex((h) => /问题|原因|说明|理由|explain|reason/.test(h));
+  if (errCol < 0 || fixCol < 0) return null;
+  const out = [];
+  for (let i = 1; i < lines.length; i++) {
+    const cells = splitRow(lines[i]);
+    if (!cells.length || cells.every((c) => /^[-:\s]+$/.test(c))) continue;
+    const rawErr = String(cells[errCol] || "").replace(/^[`"'“”「」]+|[`"'“”「」]+$/g, "").trim();
+    const rawFix = String(cells[fixCol] || "").replace(/^[`"'“”「」]+|[`"'“”「」]+$/g, "").trim();
+    const rawExp = expCol >= 0 ? String(cells[expCol] || "").trim() : "";
+    if (!rawErr || !rawFix || rawErr === rawFix) continue;
+    const cands = rawFix.split(/\s*[\/／、；;]\s*|\s+或\s+/).map((s) => s.replace(/^[`"'“”「」]+|[`"'“”「」]+$/g, "").trim()).filter(Boolean);
+    if (!cands.length) continue;
+    let type = "typo";
+    if (/标点|句号|逗号|顿号|punctuation/.test(rawExp + rawErr)) type = "punctuation";
+    else if (/语法|单数|时态|不可数|grammar/.test(rawExp) || /^[A-Za-z0-9\s'.,-]+$/.test(rawErr)) type = /^[A-Za-z0-9\s'.,-]+$/.test(rawErr) ? "english" : "grammar";
+    else if (/公文|发文字号|抄送|主送|official/.test(rawExp)) type = "official_format";
+    out.push({
+      error_word: rawErr,
+      candidate_list: cands.slice(0, 3),
+      explain: rawExp || `建议将「${rawErr}」修改为「${cands[0]}」`,
+      type
+    });
+  }
+  return out.length ? out : null;
+}
+
+/** 从模型回复中提取修订 JSON 数组（容错：包裹对象 / 数组 / 单对象 / Markdown 表格兜底）。 */
 function extractRevisions(reply) {
   const parsed = parseJsonLoose(reply);
   if (Array.isArray(parsed)) return parsed;
@@ -149,8 +205,11 @@ function extractRevisions(reply) {
       const vals = Object.values(parsed.revisions).filter((v) => v && typeof v === "object");
       if (vals.length) return vals;
     }
+    if (parsed.error_word || parsed.word || parsed.original || parsed.error || parsed.wrong) {
+      return [parsed];
+    }
   }
-  return null;
+  return extractRevisionsFromMarkdownTable(reply);
 }
 
 /* ---------------- 正文提取 ---------------- */
@@ -180,12 +239,29 @@ function extractComposeCorrectContext(body) {
   };
 }
 
-/** 从 /api/v2/proofread/ai/stream 请求体取 elements[] 正文。 */
+/** 尝试把 kproofreadcmd.dll (0xa926c toUtf8().toBase64()) 编码的 Base64 文本还原为明文 UTF-8。 */
+function maybeDecodeBase64Text(raw) {
+  const s = String(raw || "");
+  if (s.length < 4 || s.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(s)) return s;
+  try {
+    const buf = Buffer.from(s, "base64");
+    if (!buf.length) return s;
+    const decoded = buf.toString("utf8");
+    // 验证往返一致且不含无效 UTF-8 替换符 / 过多控制字符
+    if (decoded.includes("\uFFFD")) return s;
+    if (Buffer.from(decoded, "utf8").toString("base64") !== s) return s;
+    // 若解码后含中文或空格/标点（自然语言特征），采用解码结果
+    if (/[\u4e00-\u9fff\s,.;:!?，。！？；：]/.test(decoded)) return decoded;
+  } catch { /* ignore */ }
+  return s;
+}
+
+/** 从 /api/v2/proofread/ai/stream 请求体取 elements[] 正文（自动兼容 Base64 UTF-8 与明文）。 */
 function extractAiStreamElements(body) {
   const els = Array.isArray(body?.elements) ? body.elements : [];
   return els
     .map((el, idx) => ({
-      text: String(el?.text || ""),
+      text: maybeDecodeBase64Text(el?.text || ""),
       proofId: String(el?.proof_id || `el-${idx}`),
       elementType: String(el?.element_type || "paragraph"),
       headingLevel: el?.heading_level,
@@ -232,13 +308,21 @@ async function callProofreadModel(deps, userContent, opts = {}) {
 /** 把模型修订数组映射为原生 result_list 元素（补齐缺省键，绝不返回 undefined 字段）。 */
 function normalizeToNativeItems(revisions, text, sceneCode, proofId, opts = {}) {
   const items = [];
+  const usedSpans = new Set();
+  const abilityMap = {
+    typo: ["commCheck", "常规检查", "AI_Word", "字词错误"],
+    word_choice: ["commCheck", "常规检查", "AI_Word", "字词错误"],
+    punctuation: ["commCheck", "常规检查", "AI_Punctuation", "标点符号"],
+    grammar: ["commCheck", "常规检查", "AI_Grammar", "语法错误"],
+    english: ["enCheck", "英文校对", "AI_English", "英文错误"],
+    official_format: ["officialCheck", "公文校对", "AI_Official", "公文规范"]
+  };
   for (const r of revisions) {
     if (!r || typeof r !== "object") continue;
-    let errorWord = String(r.error_word ?? r.word ?? r.original ?? "").trim();
+    let errorWord = String(r.error_word ?? r.word ?? r.original ?? r.error ?? r.wrong ?? "").trim();
     let start = Number.isFinite(Number(r.start)) ? Number(r.start) : -1;
     let end = Number.isFinite(Number(r.end)) ? Number(r.end) : -1;
-    if ((!errorWord || start < 0 || end <= start) && typeof r.sentence === "string" && r.sentence) {
-      // 兜底：只有句子级修订时，把整句作为一个条目
+    if (!errorWord && typeof r.sentence === "string" && r.sentence) {
       const idx = text.indexOf(r.sentence);
       if (idx >= 0) {
         start = idx;
@@ -246,20 +330,40 @@ function normalizeToNativeItems(revisions, text, sceneCode, proofId, opts = {}) 
         errorWord = r.sentence;
       }
     }
-    if (!errorWord || start < 0 || end <= start || start >= text.length) continue;
-    // 位置自愈：若原文片段与 error_word 不一致，尝试按 error_word 重定位
-    if (text.slice(start, end) !== errorWord) {
-      const idx2 = text.indexOf(errorWord, Math.max(0, start - 40));
+    if (!errorWord) continue;
+    // 位置自愈：若 start/end 缺失、越界或与 error_word 不一致，先在附近搜索，再全文搜索
+    if (start < 0 || end <= start || end > text.length || text.slice(start, end) !== errorWord) {
+      const near = start >= 0 ? text.indexOf(errorWord, Math.max(0, start - 40)) : -1;
+      const idx2 = near >= 0 ? near : text.indexOf(errorWord);
       if (idx2 >= 0) {
         start = idx2;
         end = idx2 + errorWord.length;
+      } else {
+        continue;
       }
     }
-    const candidates = Array.isArray(r.candidate_list)
-      ? r.candidate_list.map((c) => String(c)).filter(Boolean).slice(0, 5)
-      : (r.suggestList || r.suggests || []).map((c) => String(c || c?.word || "")).filter(Boolean).slice(0, 5);
-    const typeName = String(r.type_name || r.errorType || "拼写或用词");
+    const spanKey = `${start}:${end}:${errorWord}`;
+    if (usedSpans.has(spanKey)) continue;
+    usedSpans.add(spanKey);
+
+    let candidates = [];
+    if (Array.isArray(r.candidate_list)) {
+      candidates = r.candidate_list.map((c) => String(c)).filter(Boolean);
+    } else if (Array.isArray(r.candidates || r.suggestList || r.suggests)) {
+      candidates = (r.candidates || r.suggestList || r.suggests).map((c) => String(c?.word || c || "")).filter(Boolean);
+    } else if (typeof r.candidate_list === "string" && r.candidate_list.trim()) {
+      candidates = [r.candidate_list.trim()];
+    } else if (typeof (r.suggestion || r.correct || r.replace) === "string" && (r.suggestion || r.correct || r.replace).trim()) {
+      candidates = [String(r.suggestion || r.correct || r.replace).trim()];
+    }
+    candidates = candidates.slice(0, 5);
+
+    const rawType = String(r.type || "typo").toLowerCase();
+    const mapped = abilityMap[rawType] || (/^[A-Za-z0-9\s'.,-]+$/.test(errorWord) ? abilityMap.english : abilityMap.typo);
+    const typeName = String(r.type_name || r.errorType || mapped[3]);
     const level = Number.isFinite(Number(r.level)) ? Number(r.level) : 2;
+    const sentStart = Math.max(0, start - 20);
+    const sentEnd = Math.min(text.length, end + 20);
     items.push({
       /* kwpsaiwritingsuggest.dll KSpellCheckOrchestrator 消费键（0x8fc40 起解析器实测） */
       absolute_start: start,
@@ -269,9 +373,9 @@ function normalizeToNativeItems(revisions, text, sceneCode, proofId, opts = {}) 
       /* 通用键（AI 校对面板 result_list / 公文校对 ai/stream 复用） */
       start,
       end,
-      group: String(r.group || "doc_check"),
-      group_name: String(r.group_name || "文档校对"),
-      ability: String(r.ability || r.type || "typo"),
+      group: String(r.group || mapped[0]),
+      group_name: String(r.group_name || mapped[1]),
+      ability: String(r.ability || mapped[2]),
       ability_name: String(r.ability_name || typeName),
       level,
       level_name: String(r.level_name || (level >= 3 ? "严重" : level === 2 ? "一般" : "提示")),
@@ -284,9 +388,9 @@ function normalizeToNativeItems(revisions, text, sceneCode, proofId, opts = {}) 
       is_ai: true,
       is_deep_proofread: Boolean(opts.deep || false),
       proof_id: String(r.proof_id || proofId || ""),
-      sentence: String(r.sentence || text.slice(Math.max(0, start - 20), Math.min(text.length, end + 20))),
-      inner_start: Number.isFinite(Number(r.inner_start)) ? Number(r.inner_start) : 0,
-      inner_end: Number.isFinite(Number(r.inner_end)) ? Number(r.inner_end) : end - start,
+      sentence: String(r.sentence || text.slice(sentStart, sentEnd)),
+      inner_start: Number.isFinite(Number(r.inner_start)) ? Number(r.inner_start) : (start - sentStart),
+      inner_end: Number.isFinite(Number(r.inner_end)) ? Number(r.inner_end) : (end - sentStart),
       priority: Number.isFinite(Number(r.priority)) ? Number(r.priority) : 5,
       error_count: 1
     });
@@ -298,8 +402,21 @@ function normalizeToNativeItems(revisions, text, sceneCode, proofId, opts = {}) 
 
 export async function handleProofreadAi(req, res, pathname, deps) {
   try {
+    pathname = normalizeProofreadPath(pathname);
     const isRead = req.method === "GET" || req.method === "HEAD";
-    const rawText = isRead ? "" : await deps.readText(req);
+    let rawText = "";
+    if (!isRead) {
+      if (typeof deps.readBuffer === "function") {
+        const rawBuf = await deps.readBuffer(req);
+        if (rawBuf.length >= 2 && rawBuf[0] === 0x1f && rawBuf[1] === 0x8b) {
+          try { rawText = gunzipSync(rawBuf).toString("utf8"); } catch { rawText = rawBuf.toString("utf8"); }
+        } else {
+          rawText = rawBuf.toString("utf8");
+        }
+      } else {
+        rawText = await deps.readText(req);
+      }
+    }
     let body = {};
     let encCtx = null;
     if (rawText && req.headers["x-encryption-algorithm"]) {
@@ -453,42 +570,47 @@ export async function handleProofreadAi(req, res, pathname, deps) {
       const docName = String(body?.doc_name || "");
       writeSseHeaders(res);
       if (!elements.length) {
-        writeSseData(res, envelope({ event_type: "error", err_code: 400, err_msg: "elements is empty" }, 0));
+        writeSseEvent(res, "error", { err_code: 400, err_msg: "elements is empty" });
         return res.end();
       }
-      writeSseData(res, envelope({
-        event_type: "analysis_start",
+      writeSseEvent(res, "analysis_start", {
         request_id: requestId,
         trace_id: traceId
-      }));
+      });
+      // 心跳保活：避免模型耗时 >10s 触发 kproofreadcmd.dll 10s 读超时重试
+      const pingTimer = setInterval(() => writeSsePing(res), 3000);
       const allItems = [];
       let modelName = "local-model";
-      for (const el of elements) {
-        let items = [];
-        try {
-          const userContent = [
-            `文档=${docName}`,
-            el.elementType === "heading" ? `（标题 heading_level=${el.headingLevel ?? ""}）` : "",
-            `待校对片段：\n${el.text}`
-          ].filter(Boolean).join("\n");
-          const { reply, modelName: mn } = await callProofreadModel(deps, userContent);
-          modelName = mn;
-          const revs = extractRevisions(reply) || [];
-          items = normalizeToNativeItems(revs, el.text, sceneCode, el.proofId);
-        } catch (e) {
-          if (typeof deps.log === "function") deps.log(`ai/stream element error: ${String(e && e.message).slice(0, 160)}`);
+      try {
+        for (const el of elements) {
+          let items = [];
+          try {
+            const userContent = [
+              `文档=${docName}`,
+              el.elementType === "heading" ? `（标题 heading_level=${el.headingLevel ?? ""}）` : "",
+              '请严格只输出一个 JSON 数组（不要输出 Markdown 表格或任何其他文字），格式：[{"error_word":"原文错误词","candidate_list":["正确词"],"explain":"简短原因","type":"typo|punctuation|grammar|english|official_format"}]。无错误输出 []。',
+              `待校对片段：\n${el.text}`
+            ].filter(Boolean).join("\n");
+            const { reply, modelName: mn } = await callProofreadModel(deps, userContent);
+            modelName = mn;
+            const revs = extractRevisions(reply) || [];
+            items = normalizeToNativeItems(revs, el.text, sceneCode, el.proofId);
+            if (typeof deps.log === "function") deps.log(`ai/stream el=${el.proofId} textLen=${el.text.length} replyLen=${reply.length} parsed=${revs.length} mapped=${items.length}`);
+          } catch (e) {
+            if (typeof deps.log === "function") deps.log(`ai/stream element error: ${String(e && e.message).slice(0, 160)}`);
+          }
+          writeSseEvent(res, "analysis_delta", {
+            request_id: requestId,
+            trace_id: traceId,
+            delta: JSON.stringify({ proof_id: el.proofId, items: items.length })
+          });
+          for (const it of items) {
+            it.proof_id = el.proofId;
+            allItems.push(it);
+          }
         }
-        writeSseData(res, envelope({
-          event_type: "analysis_delta",
-          request_id: requestId,
-          trace_id: traceId,
-          delta: JSON.stringify({ proof_id: el.proofId, items: items.length })
-        }));
-        for (const it of items) {
-          it.proof_id = el.proofId;
-          it.sentence = el.text.slice(Math.max(0, it.start - 20), Math.min(el.text.length, it.end + 20));
-          allItems.push(it);
-        }
+      } finally {
+        clearInterval(pingTimer);
       }
       const typesUsed = {};
       for (const it of allItems) {
@@ -496,8 +618,7 @@ export async function handleProofreadAi(req, res, pathname, deps) {
         typesUsed[key] = (typesUsed[key] || 0) + 1;
       }
       const charCount = elements.reduce((acc, el) => acc + el.text.length, 0);
-      writeSseData(res, envelope({
-        event_type: "proof_result",
+      writeSseEvent(res, "proof_result", {
         request_id: requestId,
         trace_id: traceId,
         scene_code: sceneCode,
@@ -506,14 +627,13 @@ export async function handleProofreadAi(req, res, pathname, deps) {
         char_count: charCount,
         types_used: typesUsed,
         result_list: allItems
-      }));
-      writeSseData(res, envelope({
-        event_type: "proof_finish",
+      });
+      writeSseEvent(res, "proof_finish", {
         request_id: requestId,
         trace_id: traceId,
         error_count: allItems.length,
         privilege_info: { auth_mode: "none", limit_msg: "" }
-      }));
+      });
       if (typeof deps.log === "function") deps.log(`ai/stream scene=${sceneCode} elements=${elements.length} items=${allItems.length} model=${modelName}`);
       return res.end();
     }
@@ -543,16 +663,31 @@ export async function handleProofreadAi(req, res, pathname, deps) {
       return finish(envelope({}));
     }
     if (pathname === "/api/v2/proofread/default-config") {
-      // stage59：paymodel 结构按 KProofreadPayModelManager::loadSetting 静态实测
-      // （json["kproofread"]["paymodel"] 为 src->plan 映射；plan="Trial" 走试用发放链路；
-      //   无数据时 DLL 设 all-front-pay，即点「开始修改」直接弹权益窗）。
+      // stage59/59-B：按 KProofreadSettingsNetwork::onHttpDone (0xb73b0) 静态实测：
+      // 响应体 data 字段为字符串（QJsonValue::toString 后交 0xa18b0 解密）；本地网关直接序列化为 JSON 字符串，
+      // 配合 stage24_rewrite.js 对 0xa18b0 的明文 JSON 透传，返回 default_configs / consts / level_list。
       const trialMap = {
         fix_taskpane: "Trial",
         doc_check: "Trial",
         comment: "Trial",
         default: "Trial"
       };
-      return finish(envelope({
+      const defaultConfigs = [
+        { ability: "AI_Word", ability_name: "字词错误", company_only: false, is_ai: true, enable: true, tip: "", is_deep_proofread: false, lang: "zh", lang_name: "中文", group: "commCheck", group_name: "常规检查", label: "commCheck" },
+        { ability: "AI_Punctuation", ability_name: "标点符号", company_only: false, is_ai: true, enable: true, tip: "", is_deep_proofread: false, lang: "zh", lang_name: "中文", group: "commCheck", group_name: "常规检查", label: "commCheck" },
+        { ability: "AI_Grammar", ability_name: "语法错误", company_only: false, is_ai: true, enable: true, tip: "", is_deep_proofread: false, lang: "zh", lang_name: "中文", group: "commCheck", group_name: "常规检查", label: "commCheck" },
+        { ability: "AI_Official", ability_name: "公文规范", company_only: false, is_ai: true, enable: true, tip: "", is_deep_proofread: false, lang: "zh", lang_name: "中文", group: "officialCheck", group_name: "公文校对", label: "officialCheck" },
+        { ability: "AI_English", ability_name: "英文错误", company_only: false, is_ai: true, enable: true, tip: "", is_deep_proofread: false, lang: "en", lang_name: "英文", group: "enCheck", group_name: "英文校对", label: "enCheck" }
+      ];
+      const cfgPayload = {
+        default_configs: defaultConfigs,
+        filters_configs: [],
+        consts: {
+          ai_word_count: 1000000000,
+          ai_preview_word_count: 1000000000,
+          ai_popup_word_count: 1000000000,
+          ai_max_slice_word_count: 10000000
+        },
         kproofread: {
           paymodel: trialMap,
           pst_pay_src: []
@@ -564,11 +699,22 @@ export async function handleProofreadAi(req, res, pathname, deps) {
           }
         },
         paymodel_mode: "Trial",
-        level_list: [],
-        client_ability_level_list: [],
+        level_list: [
+          { level: 1, level_name: "提示" },
+          { level: 2, level_name: "一般" },
+          { level: 3, level_name: "严重" }
+        ],
+        client_ability_level_list: [
+          { ability: "AI_Word", level: 2, level_name: "一般" },
+          { ability: "AI_Punctuation", level: 2, level_name: "一般" },
+          { ability: "AI_Grammar", level: 2, level_name: "一般" },
+          { ability: "AI_Official", level: 2, level_name: "一般" },
+          { ability: "AI_English", level: 2, level_name: "一般" }
+        ],
         ai_word_count: 1000000000,
         ai_max_slice_word_count: 10000000
-      }));
+      };
+      return finish(envelope(JSON.stringify(cfgPayload), 0, "ok"));
     }
     if (pathname === "/api/v2/proofread/words") {
       // 词库查询（正词/错词/敏感词/领导词）兼容空库

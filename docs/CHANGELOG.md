@@ -3,6 +3,27 @@
 > 版本号与 GitHub Releases / `release/v*/MANIFEST.md` 一一对应；每版冻结快照见主工作区 `release/` 目录。
 > 详细阶段验收：`hook/stageNN_acceptance.md`；设计演进：`docs/WPS_AI模型接管_方案A_完整文档.md` §7.9–§7.13。
 
+## [未发布] — stage59-B（2026-12-25）
+
+### 修复 / 新增
+- **彻底打通 Word 校对「开始修改」权益拦截与全链路实机本地模型校对**：
+  - Frida 进程内最小放行（`hook/stage24_rewrite.js`，仅在目标进程加载 `kproofreadcmd.dll` 且 `ENT_REWRITE=true` 时生效，先校验 prologue 特征字节，支持小版本偏移 pattern 兜底，不影响 WPS 其它模块）：
+    - `hasDocCheckPrivilege`（RVA `0xc3610`，20 处主判定门控，含 `start_fix` `0xcfe60`、`getPayModel` `0xc70d0`、`isFeatureEnabled` `0x8e170`）retval 置 `1`，跳过 `0xe150` 权益弹窗直入任务面板；
+    - `isTrialPayModel`（RVA `0xc7360`）retval 置 `1`，绕过 tiance 无本地数据时的 all-front-pay 兜底；
+    - `decryptData`（RVA `0xa18b0`）对本地网关明文 JSON 字符串透明透传（官方密文原样走 AES 解密）；
+    - `SCOPED_REWRITE_SERVICES` 新增 `vaf`（`https://vaf.wps.cn/proxy`），经 `VAF_REWRITE_CALLERS` 严格限定仅 `kproofread*.dll` 改写至本地网关。
+  - `gateway/proofread-bridge.mjs` & `gateway/server.mjs` 协议对齐实测修复：
+    - 支持 `/doc-inspect/api/v2/proofread/*` 路径归一化与裸 gzip 请求体自动解压（`readBuffer` + `gunzipSync`）；
+    - `elements[].text` 自动解码 `kproofreadcmd.dll`（`0xa926c`）发送的 Base64(UTF-8) 正文；
+    - `/api/v2/proofread/default-config` 按 `KProofreadSettingsNetwork::onHttpDone`（`0xb73b0`）返回 JSON 字符串 `data`（含 `default_configs`、`consts`、`level_list`、`kproofread.paymodel` Trial 映射）；
+    - SSE 帧按 `0xaa2d8..0xaa34b` 实测去掉顶层 `"code"`（避免误入 `0xad69d` 报错分支），顶层放 `event_type` + `data` 并每 3s 发 `event: ping` 保活防止 10s 读超时重试；
+    - 增强修订提取（支持单对象与 Markdown 表格兜底）与 `normalizeToNativeItems` 位置自愈。
+  - 实机验收（真实模型 `hy4flash-free[WorkBuddy,WorkBuddyIntl]`，新建隔离测试文档 `stage59b_testdoc.docx`）：
+    - **AI 校对**：无权益弹窗直出 8 条真实模型校对建议；点击「修正」把「演凑→演出」「做为→作为」「。。→。」实际写入文档，COM 与磁盘 `.docx` 复核均已变更；
+    - **公文校对 / 英文校对**：无权益弹窗实测出结果（英文校对面板同屏检出 2 处常规 + 3 处英文 + 3 处公文问题）；
+    - **基础校对 `/office/v5/ai/aigc/text/correct`**：实机 `ok:true`；`gateway_model_calls.jsonl` 新增真实模型 `ok:true` 记录（`ai/stream`、`ai/explain`、`text/correct`）；底部 `⚙ API 设置` 状态栏零遮挡。
+  - 新增隔离自测 `gateway/stage59b_proofread_selftest.mjs`（4/4），纳入 `npm run check`（42 步）。
+
 ## [未发布] — stage59（2026-12-25）
 
 ### 新增 / 修复
