@@ -83,6 +83,9 @@ v1.2.1 起已修复：网关返回纯 JS `function Macro(){...}`（无围栏、�
 **Q18. 为什么 `hook\wps_requests.jsonl` 里 parts 聚合行的 `upload_id` 是 `unknown`？**
 日志聚合器不解密 AESGCM 加密的 parts body，只按时间窗统计条数与字节数；不影响业务与 `parts_count/bytes_total` 统计。属已知小项（README 已知限制 10）。
 
+**Q18b. Word「审阅 → 校对 → AI 校对」还会弹「权益提示：WPS校对为会员功能」吗？**
+stage59 起主链路已本地化：点「AI 校对」窗口会直接给出「全文共发现 N 处问题」+「开始修改」，不再弹权益提示。基础校对（`text/correct`）、AI 校对面板逐段校对（`completions/correct`）、公文/英文校对原生 SSE（`/api/v2/proofread/ai/stream`）均由 `gateway/proofread-bridge.mjs` 经本地模型回答；校对权益查询（`/privilege_auth/v2/auth_query`）与试用发放（`/vas_user_trial/v1/deliver`）由权益桩放行。**已知残留**：点「开始修改」后 tiance（官方付费配置 SDK，进程内直读官方云）front-pay 判定仍会弹一次权益窗——需 stage60 在 Frida 层放行（`hook/stage59_acceptance.md` §五已存档判定函数与偏移）。排查时看 `hook\gateway.log` 中 `[proofread-bridge]` 与 `[entitlement-stub] proofread privilege` 行，以及 `hook\wps_requests.jsonl` 里 `vas_user_trial/v1/deliver` 是否 200。
+
 **Q19. 消息「复制」按钮在哪？**
 cowork 模式宿主没有原生复制入口（#8）。已通过主面板底部状态栏的 `📋 复制` 按钮（与 `⚙ API 设置` 同一组，位于 32px 底部安全区，不遮挡原生按钮）及 `⚙ API 设置` 浮层内的「复制本次结果」按钮（`GET /api/last-reply`）缓解。
 

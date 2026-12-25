@@ -3,6 +3,18 @@
 > 版本号与 GitHub Releases / `release/v*/MANIFEST.md` 一一对应；每版冻结快照见主工作区 `release/` 目录。
 > 详细阶段验收：`hook/stageNN_acceptance.md`；设计演进：`docs/WPS_AI模型接管_方案A_完整文档.md` §7.9–§7.13。
 
+## [未发布] — stage59（2026-12-25）
+
+### 新增 / 修复
+- **Word 校对功能本地化（审阅 → 校对：AI 校对 / 公文校对 / 英文校对）**：
+  - 根因实证：① 基础校对 `POST /office/v5/ai/aigc/text/correct`（kwpsaiwritingsuggest.dll，intention=wps_wps_generate_aispellcheck）网关 404；② AI 校对面板（kproofreadcmd*.dll 原生 Qt）点「开始修改」→ `POST /vas_user_trial/v1/deliver` 404 → refreshPrivilegeAfterDeliver 经 vas 域透传官方云 → `auth_query` 旧桩缺 `data.pay[]`（KProofreadAuthNetwork 判定 `result=="ok"` + pay[privilege_id/value/consumed]）→ 弹「权益提示：WPS校对为会员功能…」。请求体经 AESGCM 离线解密取证（hook/stage59_decrypt_capture.mjs）。
+  - 新增 `gateway/proofread-bridge.mjs`：四入口本地桥接 —— `text/correct`（→ `message_data.refined_data.revisions[]`，含原生 `absolute_start/absolute_end/wt/sp` 键）、`text/proofread`（→ `proofread_data.result_list + sentence_list`）、`completions/correct`（doccorrect 意图 → SSE `message_data.content.full` 修订 JSON）、`/api/v2/proofread/ai/stream`（公文/英文校对完整 SSE：analysis_start → analysis_delta → proof_result(24 键 result_list) → proof_finish）；兼容 ai/cancel、ai/explain、words、default-config（kproofread.paymodel Trial 映射）、decision。位置自愈与脱敏日志（不落正文）。
+  - `entitlement-stub.mjs`：`/privilege_auth/v2/auth_query` 返回校对权益档（`data.pay` 大额度）；新增 `/vas_user_trial/*` 桩（`result:"ok"` + `code:1000000(0xf4240)` + `data.list[]`，均按 DLL 反汇编实测判定字段定型）。
+  - `hook/stage24_rewrite.js`：`SCOPED_REWRITE_SERVICES` 增 `vas`；调用方白名单扩至 `kproofreadcmd{,wps,pdf,wpp,et}.dll / kproofread.dll / kwpsaiwritingsuggest.dll`（实测 `[P0 ENT REWRITE] personalaibus -> http://127.0.0.1:8788 caller=kproofreadcmd.dll+0x9bec6`）；P2 白名单 +9 条校对路径。
+  - 实机：测试文档（75 字含故意错别字/标点）点「AI 校对」→ 窗口直接给出「全文共发现4处问题 / 共计2种问题类型」+「开始修改」，**不再弹会员权益提示**；`gateway_model_calls.jsonl` 新增校对路由 `ok:true`（自测隔离环境 5 条）。
+  - 已知残留：点「开始修改」后 tiance（官方付费配置 SDK，进程内直读）front-pay 判定仍会弹权益窗——deliver/auth_query 双桩已修，tiance 无网关拦截点，需 stage60 Frida 层（`IKTianceService::getPlan` retval 替换或 `KProofreadPayModelManager::onResult` 兜底 patch），判定函数/键名/偏移已存档于 `hook/stage59_acceptance.md` §一/§五。
+  - 自测：新增 `gateway/stage59_proofread_selftest.mjs`（7/7：auth_query pay 档、text/correct 明文+AESGCM 加密往返、completions/correct、ai/stream SSE 全键、model_calls ok:true、回归护栏），加入 `npm run check`（41 步）。
+
 ## [未发布] — stage58（2026-12-25）
 
 ### 改进 / 修复

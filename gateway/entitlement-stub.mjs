@@ -59,7 +59,9 @@ export function isEntitlementPath(pathname) {
   return (
     pathname === "/privilege_auth/v2/can_use" ||
     pathname.startsWith("/privilege_auth/v2/") ||
+    pathname.startsWith("/privilege_auth/") ||
     pathname.startsWith("/vas_user_credit/") ||
+    pathname.startsWith("/vas_user_trial/") ||
     pathname.startsWith("/office/v5/ai/ingress/privilege/") ||
     pathname === "/office/v5/ai/ext/config/function_list" ||
     pathname === "/office/v5/ai/user_profile/preference_settings/list" ||
@@ -101,6 +103,55 @@ function buildCompatPrivilegeData() {
     is_post_auth: false,
     is_sign_privacy: true,
     check_flow_ext: { tiance: { show: false, need_auth: false } }
+  };
+}
+
+/** stage59：校对专用权益档。
+ * 原生消费点（kproofreadcmd.dll KProofreadAuthNetwork::onHttpDone 静态实测）：
+ *   1) 顶层 result === "ok"（否则记 "Get AI proofread privilege result not ok"）；
+ *   2) data.pay 为数组，逐项取 { privilege_id, value, consumed }：
+ *      value 累计为授权字数（authwordscount），consumed 累计为已用字数（checkwordscount），
+ *      授权余量 <= 0 时前端报「The authorized word count has been exhausted」并弹权益窗；
+ *   3) 权益查询入口：intention_code=wps_wps_generate_doccorrect（kwpsaigc.dll）等。
+ * 这里发放大额度本地授权（value=1000000000, consumed=0），不伪造登录、不碰真实账号。 */
+function buildProofreadPrivilegeEnvelope(intentionCode) {
+  return {
+    code: 0,
+    result: "ok",
+    msg: "",
+    data: {
+      pay: [
+        {
+          privilege_id: "dsh_local_proofread_unlimited",
+          value: 1000000000,
+          consumed: 0
+        }
+      ],
+      privileges: [
+        {
+          privilege_id: "dsh_local_proofread_unlimited",
+          value: 1000000000,
+          consumed: 0
+        }
+      ],
+      ai_available: true,
+      has_privilege: true,
+      reason_code: 1001,
+      limit_code: 0,
+      limit_msg: "",
+      is_post_auth: false,
+      is_sign_privacy: true,
+      can_continue: true,
+      success: true,
+      intention_code: String(intentionCode || ""),
+      ai_word_count: 1000000000,
+      ai_preview_word_count: 1000000000,
+      ai_popup_word_count: 1000000000,
+      ai_max_slice_word_count: 10000000,
+      level_list: [],
+      client_ability_level_list: [],
+      paymodel: { mode: "none", src_list: [] }
+    }
   };
 }
 
@@ -181,6 +232,33 @@ export async function handleEntitlement(req, res, pathname, deps) {
       return finish({ code: 0, result: "ok", msg: "", ...d, data: d });
     }
 
+    /* 1a) stage59：POST /privilege_auth/v2/auth_query —— KProofreadAuthNetwork 专用解析器
+     * （result=="ok" + data.pay[] 的 privilege_id/value/consumed）。校对插件（kproofreadcmd*.dll）
+     * 在 deliverUserTrial 之后的 refreshPrivilegeAfterDeliver 也走此路径（vas 域，经 hook 改写到网关），
+     * 一律返回校对权益档（含 pay 大额度），使 updatePrivilege status=0，杜绝「权益提示」弹窗。 */
+    if (pathname === "/privilege_auth/v2/auth_query") {
+      if (typeof deps.log === "function") {
+        deps.log(`auth_query -> proofread grant (intention=${String(body?.intention_code || "")}, pay[value=1000000000])`);
+      }
+      return finish(buildProofreadPrivilegeEnvelope(body?.intention_code));
+    }
+
+    /* 2a) stage59：校对权益查询（auth_query 等按 intention_code 识别）。body.intention_code 命中
+     * 校对族（doccorrect/aispellcheck/official_review/greview 等）时返回原生 KProofreadAuthNetwork
+     * 期望的 result:"ok" + data.pay[] 结构，杜绝「权益提示：WPS校对为会员功能…」弹窗。
+     * 注意：必须位于 2) 通用 /privilege_auth/v2/* 兼容档位之前。 */
+    if (
+      pathname.startsWith("/privilege_auth/") &&
+      /doccorrect|aispellcheck|proofread|official_review|greview|ai_spellcheck/i.test(
+        String(body?.intention_code || "") + String(body?.privilegeId || "") + String(body?.paid_features || "")
+      )
+    ) {
+      if (typeof deps.log === "function") {
+        deps.log(`proofread privilege ${pathname} intention=${String(body?.intention_code || "")} -> grant (pay[privilege_id=dsh_local_proofread_unlimited value=1000000000])`);
+      }
+      return finish(buildProofreadPrivilegeEnvelope(body?.intention_code));
+    }
+
     /* 2) /privilege_auth/v2/* 其它子路径：兼容档位（顶层 + data 双兼容）+ unhandledPrivilegePath 标记 */
     if (pathname.startsWith("/privilege_auth/v2/")) {
       if (typeof deps.log === "function") deps.log("unhandledPrivilegePath " + pathname + " -> compat grant");
@@ -192,6 +270,35 @@ export async function handleEntitlement(req, res, pathname, deps) {
     if (pathname.startsWith("/vas_user_credit/")) {
       if (typeof deps.log === "function") deps.log("vas_user_credit " + pathname + " -> ok");
       return finish({ code: 0, result: "success", msg: "", data: {} });
+    }
+
+    /* 2c) stage59：/vas_user_trial/* —— 校对试用发放（kproofreadcmd.dll KProofreadAuth::deliverUserTrial）。
+     * 实机证据：点「开始修改」→ POST /vas_user_trial/v1/deliver -> 404 -> 权益弹窗
+     * （「WPS校对为会员功能…」大会员/超级会员表格）。
+     * DLL 解析链（onDeliverUserTrialDone_internal 静态实测）：
+     *   顶层 result === "ok" → data.trial_code → data.list[] → 逐项 privilege_id/period_type/period_value/value；
+     *   成功日志 "deliverUserTrial success, trialCode:%1, privileges:%2"。
+     * 返回 data.list 大额度授权（不伪造登录、不碰真实账号）。 */
+    if (pathname.startsWith("/vas_user_trial/")) {
+      if (typeof deps.log === "function") deps.log(`vas_user_trial ${pathname} -> deliver trial (trial_code=dsh_local_trial, list=[dsh_local_proofread_unlimited])`);
+      /* KProofreadAuth::onDeliverUserTrialDone_internal 静态实测：
+       *   result=="ok" 且 code==0xf4240(1000000) 才走 data.trial_code/data.list 解析（否则 deliverUserTrial fail）。 */
+      return finish({
+        code: 1000000,
+        result: "ok",
+        msg: "",
+        data: {
+          trial_code: "dsh_local_trial",
+          list: [
+            {
+              privilege_id: "dsh_local_proofread_unlimited",
+              period_type: 1,
+              period_value: 36500,
+              value: 1000000000
+            }
+          ]
+        }
+      });
     }
 
     /* 3) /office/v5/ai/ingress/privilege/* —— 字段与 et-bridge 一致 */

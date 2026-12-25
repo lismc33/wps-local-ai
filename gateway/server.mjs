@@ -26,6 +26,10 @@ import { decodeV2Request } from "./v2-crypto.mjs";
 import { getLatestEtTableContext, handleEtAi, isEtAiPath } from "./et-bridge.mjs";
 import { handleWppAi, isWppAiPath } from "./wpp-bridge.mjs";
 import { getLatestUploadedPdfText, handlePdfAi, isPdfAiPath } from "./pdf-bridge.mjs";
+/* stage59：Word 校对桥接（基础校对 text/correct、AI 校对 completions/correct、公文/英文校对 ai/stream）。
+ * 必须位于 isEtAiPath（其 /api/v2/* 兜底）与 isPdfAiPath（其 completions/correct 分支）之前分发；
+ * completions/correct 仅当 intention_code 为校对族时接管，其余仍归 pdf-bridge。 */
+import { handleProofreadAi, isProofreadAiPath, isProofreadComposeCorrect } from "./proofread-bridge.mjs";
 /* stage42：统一权益桩（/privilege_auth/v2/*、/office/v5/ai/ingress/privilege/*、function_list 全量启用）。
  * 必须在 isEtAiPath / isWppAiPath / isPdfAiPath 与 PASSTHROUGH 兜底之前分发；
  * DSH_ENTITLEMENT_STUB=0 时整体关闭，走原有各 bridge 逻辑（回退对照）。 */
@@ -1860,6 +1864,26 @@ const server = http.createServer(async (req, res) => {
         decryptRequest,
         encryptResponse,
         log: (m) => console.log(`[entitlement-stub] ${m}`)
+      });
+    }
+
+    /* ---------- Word 校对路由（stage59，先于 et/pdf 桥接）----------
+     * 覆盖：/office/v5/ai/aigc/text/correct、text/proofread、completions/decision、
+     *       completions/correct（AI 校对面板，intention=wps_wps_generate_doccorrect）、
+     *       /api/v2/proofread/*（公文/英文校对原生 SSE）。
+     * completions/correct 归属由 bridge 内部按解密后的 intention 判定，非校对意图回空修订，
+     * 不影响 pdf-bridge 其它分支（本路径此前由 pdf-bridge 当总结处理，改为校对语义）。 */
+    if (isProofreadAiPath(pathname)) {
+      if (PASSTHROUGH) return await forwardOfficial(req, res, pathname, url);
+      return await handleProofreadAi(req, res, pathname, {
+        callModel: (cfg, msgs, opts) => callModelLogged(pathname, cfg, msgs, opts),
+        config,
+        getModel: () => selectedModel({ modelProfile: process.env.DSH_COWORK_MODEL_PROFILE || "api" }),
+        decryptRequest,
+        encryptResponse,
+        readText,
+        sendJson,
+        log: (m) => console.log(`[proofread-bridge] ${m}`)
       });
     }
 

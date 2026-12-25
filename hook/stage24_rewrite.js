@@ -46,7 +46,11 @@
 
 var GATEWAY = 'http://127.0.0.1:8788';
 var REWRITE_SERVICES = { 'aiapichatserver': 1, 'aiapichatserverv5': 1 };
-var SCOPED_REWRITE_SERVICES = { 'personalaibus': 1, 'personalaibuskdocs': 1 };
+var SCOPED_REWRITE_SERVICES = { 'personalaibus': 1, 'personalaibuskdocs': 1, 'vas': 1 };
+/* stage59：校对插件（kproofreadcmd*.dll 公文/英文校对 /api/v2/proofread/ai/stream、
+ * kwpsaiwritingsuggest.dll 基础校对 /office/v5/ai/aigc/text/correct 经 kaichatclient 的
+ * personalaibus 域调用）同样限定调用方白名单后改写到网关；account / drivekdocscn 污染守卫不变。 */
+var SCOPED_REWRITE_CALLERS = { 'kcopilotentrylite.dll': 1, 'kproofreadcmd.dll': 1, 'kproofreadcmdwps.dll': 1, 'kproofreadcmdpdf.dll': 1, 'kproofreadcmdwpp.dll': 1, 'kproofreadcmdet.dll': 1, 'kproofread.dll': 1, 'kwpsaiwritingsuggest.dll': 1 };
 var SCOPED_REWRITE_CALLER = 'kcopilotentrylite.dll';
 
 var OFFICIAL_AI_URLS = {
@@ -799,7 +803,22 @@ var P2_PATH_PREFIXES = [
     '/office/v5/ai/sessions/create',
     '/office/v5/ai/sessions/close',
     '/office/v5/ai/sessions/',            // {sid}/history/{hid}/feedback | delete（下方再按正则收紧）
-    '/office/v5/commons/security/encryption/info'
+    '/office/v5/commons/security/encryption/info',
+    '/office/v5/ai/aigc/text/correct',    // stage59：基础校对（kwpsaiwritingsuggest → kaichatclient）
+    '/office/v5/ai/aigc/text/proofread',  // stage59：分句校对
+    '/office/v5/ai/aigc/completions/correct', // stage59：AI 校对面板逐段校对（校对意图）
+    '/office/v5/ai/aigc/completions/decision', // stage59：面板会话收尾
+    '/api/v2/proofread/ai/stream',        // stage59：公文/英文校对原生 SSE
+    '/api/v2/proofread/ai/cancel',
+    '/api/v2/proofread/ai/explain',
+    '/api/v2/proofread/search',
+    '/api/v2/proofread/update',
+    '/api/v2/proofread/words',
+    '/api/v2/proofread/default-config',
+    '/api/v2/proofread/feedback',
+    '/privilege_auth/v2/auth_query',       // stage59：校对权益查询（kproofreadcmd*）
+    '/vas_user_trial/v1/deliver',          // stage59：校对试用发放（点「开始修改」时的 deliverUserTrial）
+    '/vas_user_trial/v1/check'             // stage59：试用可用性查询（queryTrialAvailable）
 ];
 var P2_SESSION_SUB_RE = /^\/office\/v5\/ai\/sessions\/[^\/?#]+\/history\/[^\/?#]+\/(feedback|delete)([?#]|$)/;
 var P2_OFFICIAL_HOSTS = {
@@ -990,7 +1009,7 @@ function install() {
                     } else {
                         log('[P0 REWRITE-FAIL] ' + svc + ' 改写失败，保留原值（回退官方链路）');
                     }
-                } else if (ENT_REWRITE && svc && SCOPED_REWRITE_SERVICES[svc] === 1 && this.retMod === SCOPED_REWRITE_CALLER) {
+                } else if (ENT_REWRITE && svc && SCOPED_REWRITE_SERVICES[svc] === 1 && this.retMod && SCOPED_REWRITE_CALLERS[this.retMod] === 1) {
                     var entHow = safeRewrite(this.sret, GATEWAY);
                     if (entHow) {
                         hitCount++;
