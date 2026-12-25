@@ -255,10 +255,11 @@ curl -s http://127.0.0.1:8788/v1/chat/completions \
 |---|---|---|
 | `cowork-bridge.mjs` | `POST /office/v5/ai/cowork/sessions`、`WS /office/v5/ai/cowork/*`、`/office/v5/ai/cowork/completion/apply`、`/office/v5/ai/cowork/sessions/plans`、`/office/v5/ai/cowork/upload_url` | Word「帮我写」会话创建、WebSocket 流式对话、工具调用（原生写入 `WpsBlankDraft.onAIReply`）、上传 |
 | `server.mjs`（history-store） | `/office/v5/ai/sessions/{list,history/list,create,close}`、`/office/v5/ai/sessions/:sid/history/:hid/{feedback,delete}` | 历史会话侧栏 V5 端点（请求 / 响应支持 V5 RSA+AES 加密） |
-| `server.mjs` | `GET /office/v5/commons/security/encryption/info` | 下发加密参数（`ai-encryption.mjs`） |
-| `et-bridge.mjs` | `/office/v5/ai/sheetpilot*`、`/office/v5/ai/et/etagent/*`、`/office/v5/ai/et/etabtesting/*`、`/office/v5/ai/ingress/privilege/*` | Excel 写公式 / 解释 / 条件格式；`/api/v2/*` 经 `v2-crypto` 解密后进入 |
+| `server.mjs` | `GET /office/v5/commons/security/encryption/info`、`GET /ai_entry/v3/encrypted/info` | 下发 V5 / V3 加密参数（`ai-encryption.mjs`） |
+| `server.mjs`（stage57） | `POST /api/lingxi/local-chat` | `lingxi.wps.cn` 面板本地模型桥接（自动关联最近上传的 Excel 表格 / PDF 正文并调用本地模型） |
+| `et-bridge.mjs` | `/office/v5/ai/sheetpilot*`、`/office/v5/ai/et/etagent/*`、`/office/v5/ai/et/etabtesting/*`、`/office/v5/ai/ingress/privilege/*`、`/office/v5/ai/aigc/completions/intention` | Excel 写公式 / 解释 / 条件格式 / 表格助手意图放行；`/api/v2/*` 经 `v2-crypto` 解密后进入 |
 | `wpp-bridge.mjs` | `/office/v5/ai/generator/slides/*`、`/office/v5/ai/slides/*`、`/office/v5/ai/wpp/proof/*`、`/aigc/completions/compose`（SSE） | PPT 大纲 / 单页 / 备注 / 校对 / 配色 |
-| `pdf-bridge.mjs` | `/office/v5/ai/insights/*`、`/office/v5/ai/aigc/completions/compose/kdocs-pdf/*`、`/office/v5/ai/aigc/completions/correct/*`、`/office/v5/ai/generator/document/quote/*` | PDF 伴读问答、全文总结、划选解释、校对 |
+| `pdf-bridge.mjs` | `/office/v5/ai/insights/*`、`/office/v5/ai/aigc/completions/compose/kdocs-pdf/*`、`/office/v5/ai/aigc/completions/correct/*`、`/office/v5/ai/generator/document/{format/pdf/*,point/gen,refresh_ks3link,quote/*}`、`/local/pdf-kdc/:id`、`/local/pdf-file/:fid` | PDF 伴读问答、全文总结、划选解释、校对、左侧「AI 导航」（文档目录 KDC 与关键信息提取） |
 | `pdf-bridge.mjs`（stage53） | `/office/v5/ai/ext/file/uploads`、`/uploads/parts`、`/uploads/complete`、`/info`、`/uploads/cancel` | 扫描件本地上传协议（chunk_size=4MB），complete 时触发本地 OCR |
 | `pdf-bridge.mjs` | `GET /office/v5/ai/generator/document/upload_url_batch`、`PUT/POST /local/pdf-upload/:key` | 批量申请上传地址（返回 `ks3_link = http://127.0.0.1:8788/local/pdf-upload/<key>`）并接收 PDF / 文本上传（文件落 `.cache/pdf-uploads/`，不做 OCR 全文落盘） |
 | `entitlement-stub.mjs` | `/privilege_auth/v2/can_use`、`/privilege_auth/v2/*`、`/office/v5/ai/ingress/privilege/*`、`/office/v5/ai/user_profile/preference_settings/*` | 权益前置放行（`reason_code=1001`）与 `function_list` 模板 |
@@ -273,7 +274,7 @@ curl -s http://127.0.0.1:8788/v1/chat/completions \
 - **CORS**：允许 `*` 来源与 WPS 面板实际使用的全部自定义头（`x-client-component`、`x-encryption-*` 等，见 `gateway/server.mjs` `CORS_ALLOW_HEADERS`）；`OPTIONS` 预检返回 `204`。
 - **加密**：`/office/v5/ai/sessions/*` 等支持 `x-encryption-algorithm` 请求头（AESGCM / AES-CBC + RSA），响应按协商算法加密返回；`/api/v2/*` 请求体为固定 Key/IV 的 AES-256-CBC（`DSH_V2_CRYPTO=0` 可关）。
 - **超时**：`/api/config/test` 10s；`/api/office` 默认 60s（可传 `timeoutMs`）；`/api/chat` 内部编辑 180s / 保存 120s；`/api/ai-bridge/chat` 默认 120s；`/api/lingxi/chat` 默认 180s。
-- **日志**：非本地管理 API 的请求写入 `hook/wps_requests.jsonl`；模型调用写入 `hook/gateway_model_calls.jsonl`。
+- **日志**：非本地管理 API 的请求写入 `hook/wps_requests.jsonl`；每次请求状态码/耗时写入 `hook/gateway.log`（`[req] METHOD /path -> STATUS <ms>ms`，脱敏）；模型调用写入 `hook/gateway_model_calls.jsonl`。
 
 ## 6. 快速验证
 

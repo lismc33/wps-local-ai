@@ -116,7 +116,7 @@
         "  window.__DSH_WPP_SHIM_V6__=1;",
         "  var gateway='http://127.0.0.1:8788';",
         "  var official={'api.wps.cn':1,'copilot-api.wps.cn':1,'copilot-api-b.wps.cn':1,'copilot-api.kdocs.cn':1,'personal-aibus.wps.cn':1,'personal-ai-bus.wps.cn':1,'personal-ai-bus.kdocs.cn':1};",
-        "  function allowed(path){return path.indexOf('/office/v5/ai/generator/slides/')===0||path.indexOf('/office/v5/ai/slides/')===0||path.indexOf('/office/v5/ai/wpp/proof/')===0||path==='/office/v5/ai/aigc/completions/compose'||path==='/office/v5/commons/security/encryption/info'}",
+        "  function allowed(path){return path.indexOf('/office/v5/ai/generator/slides/')===0||path.indexOf('/office/v5/ai/slides/')===0||path.indexOf('/office/v5/ai/wpp/proof/')===0||path==='/office/v5/ai/aigc/completions/compose'||path==='/office/v5/commons/security/encryption/info'||path==='/ai_entry/v3/encrypted/info'}",
         "  var marker={page:location.pathname,ver:6,fetch:false,xhr:false,wpsReqId:null,wpsEncId:null,loadReqId:null,wpsReq:false,wpsEnc:false,wpsEncCancel:false,loadReq:false};",
         "  function saveMarker(){try{document.documentElement.setAttribute('data-dsh-wpp-shim',JSON.stringify(marker))}catch(x){}}",
         "  var seenUrls=[];",
@@ -333,13 +333,13 @@
         "(function(){",
         "try{",
         "  var p=String(location.pathname||'');",
-        "  var isPdfPage=/\\/addons\\/kwebaipdfinsight\\/(?:entry|index)\\.html$/i.test(p)||/\\/addons\\/(?:kpdfaigcbox|kpubaigcbox)\\/res\\/dist\\/(?:entry|index)\\.html$/i.test(p)||/\\/addons\\/pool\\/[^\\/]+\\/(?:kpdfaigcbox|kpubaigcbox)_[^\\/]+\\/res\\/dist\\/(?:entry|index)\\.html$/i.test(p)||/\\/addons\\/(?:pool\\/[^\\/]+\\/)?karticlewebcloudsummary(?:_[^\\/]+)?\\/mui\\/dist\\/(?:entry|index)\\.html$/i.test(p);",
+        "  var isPdfPage=/\\/addons\\/kwebaipdfinsight\\/(?:entry|index)\\.html$/i.test(p)||/\\/addons\\/(?:kpdfaigcbox|kpubaigcbox|kmultcatalog)\\/res\\/dist\\/(?:entry|index)\\.html$/i.test(p)||/\\/addons\\/pool\\/[^\\/]+\\/(?:kpdfaigcbox|kpubaigcbox|kmultcatalog)_[^\\/]+\\/res\\/dist\\/(?:entry|index)\\.html$/i.test(p)||/\\/addons\\/(?:pool\\/[^\\/]+\\/)?karticlewebcloudsummary(?:_[^\\/]+)?\\/mui\\/dist\\/(?:entry|index)\\.html$/i.test(p);",
         "  if(!isPdfPage)return;",
         "  if(window.__DSH_PDF_SHIM_V1__)return;",
         "  window.__DSH_PDF_SHIM_V1__=1;",
         "  var gateway='http://127.0.0.1:8788';",
         "  var official={'api.wps.cn':1,'copilot-api.wps.cn':1,'copilot-api-b.wps.cn':1,'copilot-api.kdocs.cn':1,'personal-aibus.wps.cn':1,'personal-ai-bus.wps.cn':1,'personal-ai-bus.kdocs.cn':1};",
-        "  function allowed(path){return path.indexOf('/office/v5/ai/insights/')===0||path.indexOf('/office/v5/ai/aigc/completions/compose')===0||path.indexOf('/office/v5/ai/aigc/completions/correct')===0||path.indexOf('/office/v5/ai/sessions/')===0||path==='/office/v5/ai/ext/config/function_list'||path.indexOf('/office/v5/ai/ext/file/')===0||path==='/office/v5/ai/generator/document/format'||path.indexOf('/office/v5/ai/generator/document/quote/')===0||path==='/office/v5/commons/security/encryption/info'||path.indexOf('/privilege_auth/')===0}",
+        "  function allowed(path){return path.indexOf('/office/v5/ai/insights/')===0||path.indexOf('/office/v5/ai/aigc/completions/compose')===0||path.indexOf('/office/v5/ai/aigc/completions/correct')===0||path.indexOf('/office/v5/ai/sessions/')===0||path==='/office/v5/ai/ext/config/function_list'||path.indexOf('/office/v5/ai/ext/file/')===0||path.indexOf('/office/v5/ai/generator/document/')===0||path==='/office/v5/commons/security/encryption/info'||path==='/ai_entry/v3/encrypted/info'||path.indexOf('/privilege_auth/')===0}",
         "  var marker={page:p,ver:1,fetch:false,xhr:false,wpsReqId:null,wpsEncId:null,loadReqId:null,wpsReq:false,wpsEnc:false,wpsEncCancel:false,loadReq:false};",
         "  function saveMarker(){try{document.documentElement.setAttribute('data-dsh-pdf-shim',JSON.stringify(marker))}catch(x){}}",
         "  var seenUrls=[];",
@@ -532,8 +532,8 @@
         "  var marker={page:p,ver:1,transport:'fetch+xhr',fetch:false,xhr:false,wpsReq:false,wpsReqId:null,wpsEnc:false,wpsEncId:null,loadReq:false,loadReqId:null,err:''};",
         "  function saveMarker(){try{document.documentElement.setAttribute('data-dsh-et-ent-shim',JSON.stringify(marker))}catch(x){}}",
         "  function normPrivPath(u){try{if(!u)return '';var p=String(u.pathname||'');if(u.protocol==='file:')p=p.replace(/^\\/[A-Za-z]:(?=\\/)/,'');return p;}catch(x){return ''}}",
-        "  function isPrivPath(u){return normPrivPath(u).indexOf('/privilege_auth/')===0}",
-        "  function rewrite(raw){try{var s=String(raw||'');if(s.indexOf('/privilege_auth/')===0)return gateway+s;var u=new URL(s,location.href);var np=normPrivPath(u);if(np.indexOf('/privilege_auth/')!==0)return null;return gateway+np+u.search}catch(x){return null}}",
+        "  function isPrivPath(u){var np=normPrivPath(u);return np.indexOf('/privilege_auth/')===0||np==='/ai_entry/v3/encrypted/info'||np==='/office/v5/ai/aigc/completions/intention'}",
+        "  function rewrite(raw){try{var s=String(raw||'');if(s.indexOf('/privilege_auth/')===0||s==='/ai_entry/v3/encrypted/info'||s==='/office/v5/ai/aigc/completions/intention')return gateway+s;var u=new URL(s,location.href);var np=normPrivPath(u);if(np.indexOf('/privilege_auth/')!==0&&np!=='/ai_entry/v3/encrypted/info'&&np!=='/office/v5/ai/aigc/completions/intention')return null;return gateway+np+u.search}catch(x){return null}}",
         "  function stripObj(h){var out={};try{var raw=h||{};var keys=Object.keys(raw);for(var i=0;i<keys.length;i++){var k=keys[i];if(dropRe.test(k))continue;out[k]=raw[k];}}catch(x){}return out;}",
         "  var nativeFetch=window.__DSH_ET_NATIVE_FETCH__||(typeof window.fetch==='function'?window.fetch.bind(window):null);",
         "  if(nativeFetch&&!window.__DSH_ET_NATIVE_FETCH__)window.__DSH_ET_NATIVE_FETCH__=nativeFetch;",
@@ -734,6 +734,141 @@
         "}catch(e){try{document.documentElement.setAttribute('data-dsh-settings-ui','outer-err:'+String(e&&e.message||e).slice(0,80));}catch(x){}}",
         "})()"
     ].join("\n");
+    /* stage57: lingxi.wps.cn 面板本地模型桥接。
+     * 根因：WPS 原生侧经 P0 把 /office/v5/ai/ext/file/uploads 与 /api/v2/chatet/data_structured
+     * 路由到本地网关后返回本地 dsh-file-* ID，但 lingxi.wps.cn 页面因 CSP 仍直连云端，云端拒收本地 ID
+     * 返回 400（面板显示「服务异常，请稍后重试 (400)」）。本桥在检测到 400/网络异常错误条时，提取本轮
+     * 用户提问并通过已挂载的 127.0.0.1:8788 iframe (postMessage) 调用 /api/lingxi/local-chat，用本地模型
+     * 结合最近上传的表格/PDF 正文生成真实回答并原地渲染，不改动任何「⚙ API 设置」入口。 */
+    var lingxiLocalBridge = [
+        "(function(){",
+        "try{",
+        "  if(!/^https:\\/\\/lingxi\\.wps\\.cn$/i.test(String(location.origin||'')))return;",
+        "  if(window.__DSH_LX_BRIDGE_V3__)return;",
+        "  window.__DSH_LX_BRIDGE_V3__=1;",
+        "  var GATEWAY='http://127.0.0.1:8788';",
+        "  var pending=new Map();",
+        "  var seq=0;",
+        "  var bridgeFrame=null,bridgeReady=false,bridgeQueue=[];",
+        "  function ensureBridgeFrame(){",
+        "    if(bridgeFrame&&bridgeFrame.isConnected)return bridgeFrame;",
+        "    bridgeFrame=document.getElementById('dsh-lx-bridge-frame');",
+        "    if(!bridgeFrame){",
+        "      bridgeFrame=document.createElement('iframe');",
+        "      bridgeFrame.id='dsh-lx-bridge-frame';",
+        "      bridgeFrame.src=GATEWAY+'/api/ui/config?embed=1&v57=1';",
+        "      bridgeFrame.style.cssText='position:fixed;bottom:0;right:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none;z-index:-1;';",
+        "      bridgeFrame.addEventListener('load',function(){",
+        "        bridgeReady=true;",
+        "        while(bridgeQueue.length){var m=bridgeQueue.shift();try{bridgeFrame.contentWindow.postMessage(m,GATEWAY);}catch(e){}}",
+        "      });",
+        "      (document.body||document.documentElement).appendChild(bridgeFrame);",
+        "    }else{bridgeReady=true;}",
+        "    return bridgeFrame;",
+        "  }",
+        "  function postToBridge(msg){",
+        "    var f=ensureBridgeFrame();",
+        "    if(bridgeReady&&f&&f.contentWindow){try{f.contentWindow.postMessage(msg,GATEWAY);}catch(e){}}else{bridgeQueue.push(msg);}",
+        "  }",
+        "  function findUserPrompt(errEl){",
+        "    try{",
+        "      var allText=[];",
+        "      var cur=errEl;",
+        "      for(var up=0;up<8&&cur&&cur.parentElement;up++){",
+        "        var prev=cur.previousElementSibling;",
+        "        while(prev){",
+        "          var t=String(prev.innerText||prev.textContent||'').trim();",
+        "          if(t&&t.length>=2&&t.length<=800&&!/服务异常|请稍后重试|网络异常|API 设置/.test(t)){allText.push(t);break;}",
+        "          prev=prev.previousElementSibling;",
+        "        }",
+        "        if(allText.length)break;",
+        "        cur=cur.parentElement;",
+        "      }",
+        "      if(allText.length)return allText[0].split(/\\r?\\n/).map(function(s){return s.trim()}).filter(Boolean).slice(0,3).join(' ');",
+        "    }catch(e){}",
+        "    return '请解读并总结当前文档的核心内容';",
+        "  }",
+        "  function renderCard(box,state,text,modelName,prompt,retryFn){",
+        "    box.innerHTML='';",
+        "    box.style.cssText='margin:8px 0;padding:12px 14px;border-radius:10px;background:#f8fafc;border:1px solid '+(state==='err'?'#fca5a5':'#dbeafe')+';color:#0f172a;font-size:13px;line-height:1.65;word-break:break-word;';",
+        "    var hdr=document.createElement('div');",
+        "    hdr.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:11px;color:#475569;';",
+        "    var badge=document.createElement('span');",
+        "    badge.style.cssText='font-weight:600;color:'+(state==='err'?'#dc2626':'#1d4ed8')+';';",
+        "    badge.textContent=state==='loading'?'本地模型正在生成回答…':(state==='err'?'本地模型调用失败':'本地模型 · '+(modelName||'local'));",
+        "    hdr.appendChild(badge);",
+        "    var act=document.createElement('div');",
+        "    act.style.cssText='display:flex;gap:6px;';",
+        "    if(state==='ok'){",
+        "      var cp=document.createElement('button');",
+        "      cp.type='button';cp.textContent='复制';",
+        "      cp.style.cssText='padding:2px 8px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:11px;cursor:pointer;';",
+        "      cp.onclick=function(){try{if(navigator.clipboard)navigator.clipboard.writeText(text);cp.textContent='已复制';setTimeout(function(){cp.textContent='复制'},1200);}catch(e){}};",
+        "      act.appendChild(cp);",
+        "    }",
+        "    var rb=document.createElement('button');",
+        "    rb.type='button';rb.textContent='重试';",
+        "    rb.style.cssText='padding:2px 8px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:11px;cursor:pointer;';",
+        "    rb.onclick=retryFn;",
+        "    act.appendChild(rb);",
+        "    hdr.appendChild(act);",
+        "    box.appendChild(hdr);",
+        "    var body=document.createElement('div');",
+        "    body.style.cssText='white-space:pre-wrap;color:'+(state==='err'?'#b91c1c':'#1e293b')+';';",
+        "    body.textContent=text;",
+        "    box.appendChild(body);",
+        "  }",
+        "  function dispatchLocal(box,prompt){",
+        "    var reqId='lx-'+Date.now()+'-'+(++seq);",
+        "    renderCard(box,'loading','正在调用本地模型分析当前文档，请稍候…','',prompt,function(){dispatchLocal(box,prompt);});",
+        "    pending.set(reqId,{box:box,prompt:prompt});",
+        "    postToBridge({type:'dsh-lingxi-local-chat',reqId:reqId,prompt:prompt,contextHint:location.pathname});",
+        "  }",
+        "  window.addEventListener('message',function(ev){",
+        "    if(!ev||ev.origin!==GATEWAY)return;",
+        "    var d=ev.data;if(!d||d.type!=='dsh-lingxi-local-reply')return;",
+        "    var item=pending.get(String(d.reqId||''));",
+        "    if(!item)return;",
+        "    pending.delete(String(d.reqId||''));",
+        "    if(d.ok&&d.reply){",
+        "      renderCard(item.box,'ok',d.reply,d.model,item.prompt,function(){dispatchLocal(item.box,item.prompt);});",
+        "    }else{",
+        "      renderCard(item.box,'err',d.error||'本地模型未返回内容',d.model,item.prompt,function(){dispatchLocal(item.box,item.prompt);});",
+        "    }",
+        "  });",
+        "  function scanErrors(){",
+        "    try{",
+        "      var nodes=document.querySelectorAll('div,span,p');",
+        "      for(var i=0;i<nodes.length;i++){",
+        "        var el=nodes[i];",
+        "        if(!el||el.dataset.dshLxHandled==='1'||el.closest('#dsh-local-ai-settings-root')||el.closest('[data-dsh-lx-card]'))continue;",
+        "        if(el.children.length>3)continue;",
+        "        var txt=String(el.innerText||el.textContent||'').trim();",
+        "        if(txt.length<6||txt.length>60)continue;",
+        "        if(!/(?:服务异常.*请稍后重试|网络异常.*请稍后重试)/.test(txt))continue;",
+        "        var hasChildMatch=false;",
+        "        for(var c=0;c<el.children.length;c++){if(/(?:服务异常.*请稍后重试|网络异常.*请稍后重试)/.test(String(el.children[c].innerText||''))){hasChildMatch=true;break;}}",
+        "        if(hasChildMatch)continue;",
+        "        el.dataset.dshLxHandled='1';",
+        "        var prompt=findUserPrompt(el);",
+        "        var card=document.createElement('div');",
+        "        card.setAttribute('data-dsh-lx-card','1');",
+        "        el.style.display='none';",
+        "        if(el.parentElement)el.parentElement.insertBefore(card,el.nextSibling);",
+        "        dispatchLocal(card,prompt);",
+        "      }",
+        "    }catch(e){}",
+        "  }",
+        "  var timer=null;",
+        "  function scheduleScan(){if(timer)clearTimeout(timer);timer=setTimeout(scanErrors,220);}",
+        "  var mo=new MutationObserver(scheduleScan);",
+        "  if(document.body)mo.observe(document.body,{childList:true,subtree:true,characterData:true});",
+        "  ensureBridgeFrame();",
+        "  setTimeout(scanErrors,300);",
+        "  document.documentElement.setAttribute('data-dsh-lx-bridge','3');",
+        "}catch(e){try{document.documentElement.setAttribute('data-dsh-lx-bridge','err:'+String(e&&e.message||e).slice(0,60));}catch(x){}}",
+        "})()"
+    ].join("\n");
     function makeCefString(s) {
         var text = String(s);
         var mem = Memory.alloc(24 + (text.length + 1) * 2);
@@ -810,7 +945,7 @@
                 } catch (e) { slog('wpp main-world shim skipped: ' + e.message); }
                 releaseCef(wppRet);
             }
-            if (ok && SHIM_ENABLED && result && (result.indexOf('/addons/kwebaipdfinsight/') >= 0 || result.indexOf('/addons/kpdfaigcbox/res/dist/') >= 0 || result.indexOf('/addons/kpubaigcbox/res/dist/') >= 0 || result.indexOf('/addons/karticlewebcloudsummary/mui/dist/') >= 0 || /\/addons\/pool\/[^\/]+\/(?:kpdfaigcbox|kpubaigcbox|karticlewebcloudsummary)_[^\/]+\/(?:res|mui)\/dist\//i.test(result)) && (result.indexOf('\"pdfShim\":null') >= 0 || result.indexOf('\"loadReqId\":') < 0)) {
+            if (ok && SHIM_ENABLED && result && (result.indexOf('/addons/kwebaipdfinsight/') >= 0 || result.indexOf('/addons/kpdfaigcbox/res/dist/') >= 0 || result.indexOf('/addons/kpubaigcbox/res/dist/') >= 0 || result.indexOf('/addons/kmultcatalog/res/dist/') >= 0 || result.indexOf('/addons/karticlewebcloudsummary/mui/dist/') >= 0 || /\/addons\/pool\/[^\/]+\/(?:kpdfaigcbox|kpubaigcbox|kmultcatalog|karticlewebcloudsummary)_[^\/]+\/(?:res|mui)\/dist\//i.test(result)) && (result.indexOf('\"pdfShim\":null') >= 0 || result.indexOf('\"loadReqId\":') < 0)) {
                 var pdfRet = NULL;
                 try {
                     var pdfDomCode = "(function(){try{var s=document.createElement('script');s.textContent=" + JSON.stringify(pdfMainShim) + ";(document.head||document.documentElement).appendChild(s);s.remove();return 'pdf-shim-ok'}catch(e){return 'pdf-shim-err:'+String(e&&e.message)}})()";
@@ -837,6 +972,17 @@
             if (ok && SHIM_ENABLED && result) {
                 var parsedProbe = null;
                 try { parsedProbe = JSON.parse(result); } catch (e) {}
+                if (parsedProbe && /^https:\/\/lingxi\.wps\.cn(?:\/|$)/i.test(String(parsedProbe.href || '')) && parsedProbe.lxBridge !== '3') {
+                    var lxRet = NULL;
+                    try {
+                        var lxOut = Memory.alloc(16);
+                        lxOut.writePointer(NULL); lxOut.add(8).writePointer(NULL);
+                        var lxOk = evalFn(ctx, makeCefString(lingxiLocalBridge), makeCefString('dsh-stage57-lx-bridge.js'), 1, lxOut, lxOut.add(8));
+                        lxRet = lxOut.readPointer();
+                        slog('lingxi local bridge eval ok=' + lxOk + ' href=' + parsedProbe.href);
+                    } catch (e) { slog('lingxi local bridge skipped: ' + e.message); }
+                    releaseCef(lxRet);
+                }
                 if (parsedProbe && isSettingsWhitelistHref(parsedProbe.href) && parsedProbe.settingsUi !== 'mounted' && parsedProbe.settingsUi !== 'loading') {
                     var uiRet = NULL;
                     try {
@@ -871,7 +1017,7 @@
                 v8Busy = true;
                 v8LastEval = nowMs;
                 try {
-                    var code = "(function(){try{var n=window.Extention&&window.Extention.Network;return JSON.stringify({href:location.origin+location.pathname,network:typeof n,httpRequest:typeof(n&&n.httpRequest),mainMarker:document.documentElement.getAttribute('data-dsh-stage31-main'),wppShim:document.documentElement.getAttribute('data-dsh-wpp-shim'),wppLast:document.documentElement.getAttribute('data-dsh-wpp-last'),pdfShim:document.documentElement.getAttribute('data-dsh-pdf-shim'),pdfLast:document.documentElement.getAttribute('data-dsh-pdf-last'),pdfPriv:document.documentElement.getAttribute('data-dsh-pdf-priv'),etEntShim:document.documentElement.getAttribute('data-dsh-et-ent-shim'),settingsUi:document.documentElement.getAttribute('data-dsh-settings-ui'),last:document.documentElement.getAttribute('data-dsh-stage31-last'),request:document.documentElement.getAttribute('data-dsh-stage31-request'),diag:!!document.getElementById('dsh-stage31-diag')})}catch(e){return JSON.stringify({error:String(e&&e.message)})}})()";
+                    var code = "(function(){try{var n=window.Extention&&window.Extention.Network;return JSON.stringify({href:location.origin+location.pathname,network:typeof n,httpRequest:typeof(n&&n.httpRequest),mainMarker:document.documentElement.getAttribute('data-dsh-stage31-main'),wppShim:document.documentElement.getAttribute('data-dsh-wpp-shim'),wppLast:document.documentElement.getAttribute('data-dsh-wpp-last'),pdfShim:document.documentElement.getAttribute('data-dsh-pdf-shim'),pdfLast:document.documentElement.getAttribute('data-dsh-pdf-last'),pdfPriv:document.documentElement.getAttribute('data-dsh-pdf-priv'),etEntShim:document.documentElement.getAttribute('data-dsh-et-ent-shim'),settingsUi:document.documentElement.getAttribute('data-dsh-settings-ui'),lxBridge:document.documentElement.getAttribute('data-dsh-lx-bridge'),last:document.documentElement.getAttribute('data-dsh-stage31-last'),request:document.documentElement.getAttribute('data-dsh-stage31-request'),diag:!!document.getElementById('dsh-stage31-diag')})}catch(e){return JSON.stringify({error:String(e&&e.message)})}})()";
                     var mainProbe = SHIM_ENABLED ? mainShim : null;
                     var r = evalCurrent(code, mainProbe);
                     if (r.result && r.result !== lastV8Result) { lastV8Result = r.result; slog('V8 probe ' + clean(r.result)); }

@@ -332,6 +332,33 @@
     if (!d || typeof d !== "object") return;
     if (d.type === "dsh-config-refresh") { loadConfig(); loadHookStatus(); }
     if (d.type === "dsh-copy-last-reply") { copyLastReply(true); }
+    if (d.type === "dsh-lingxi-local-chat") {
+      var reqId = String(d.reqId || "");
+      apiFetch("/api/lingxi/local-chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ prompt: String(d.prompt || ""), contextHint: String(d.contextHint || "") })
+      }).then(function (res) {
+        var j = res.json || {};
+        notifyParent({
+          type: "dsh-lingxi-local-reply",
+          reqId: reqId,
+          ok: Boolean(res.ok && j.ok),
+          reply: String(j.reply || ""),
+          model: String(j.model || ""),
+          error: String(j.error || (res.ok ? "" : ("HTTP " + res.status)))
+        });
+      }).catch(function (err) {
+        notifyParent({
+          type: "dsh-lingxi-local-reply",
+          reqId: reqId,
+          ok: false,
+          reply: "",
+          model: "",
+          error: String((err && err.message) || err || "local gateway unreachable")
+        });
+      });
+    }
   });
   $("copy-mcp").addEventListener("click", function () {
     if (!mcpJsonText) return;

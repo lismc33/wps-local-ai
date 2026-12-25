@@ -34,6 +34,7 @@ const EXT_UPLOAD_MAX_ENTRIES = 64;             // 内存登记上限，超出淘
 const EXT_UPLOAD_TEXT_TTL_MS = 30 * 60 * 1000; // file_id → OCR 文本索引有效期
 const extUploads = new Map();   // uploadId -> {uploadId, at, fileName, ext, md5, dir, chunks:Map, complete, fileId, bytes}
 const extOcrTexts = new Map();  // fileId -> {text, uploadId, fileName, at, bytes}
+const kdcCatalogCache = new Map(); // kdcId -> { json: string, at: number }
 let extDecryptWarnCount = 0;    // 解密失败诊断只告警前 3 次
 let extShapeLogCount = 0;       // 解密后顶层字段形状只记录前 3 次（字段名+长度，不落内容）
 
@@ -160,7 +161,7 @@ function recordPdfUpload(entry) {
   if (recentPdfUploads.length > 24) recentPdfUploads.length = 24;
 }
 
-function getLatestUploadedPdfText(maxAgeMs = 5 * 60 * 1000) {
+export function getLatestUploadedPdfText(maxAgeMs = 5 * 60 * 1000) {
   const now = Date.now();
   const matched = recentPdfUploads
     .filter((item) => now - item.at <= maxAgeMs && item.text && item.text.trim())
@@ -258,21 +259,42 @@ function appendPdfOcrLog(entry) {
   } catch { /* ignore */ }
 }
 
-function extractTextFromJsonNode(node, out) {
-  if (!node || out.length > 600) return;
+function extractTextFromJsonNode(node, out, depth = 0) {
+  if (node === null || node === undefined || out.length > 800 || depth > 12) return;
   if (typeof node === "string") {
     const s = node.trim();
-    if (s && s.length >= 2 && !/^[0-9a-f-]{16,}$/i.test(s)) out.push(s);
+    if (s && s.length >= 1 && !/^[0-9a-f-]{24,}$/i.test(s) && !/^https?:\/\//i.test(s)) out.push(s);
+    return;
+  }
+  if (typeof node === "number" && Number.isFinite(node)) {
+    out.push(String(node));
     return;
   }
   if (Array.isArray(node)) {
-    for (const it of node) extractTextFromJsonNode(it, out);
+    for (const it of node) {
+      if (out.length > 800) break;
+      extractTextFromJsonNode(it, out, depth + 1);
+    }
     return;
   }
   if (typeof node === "object") {
-    for (const k of ["title", "text", "content", "paragraph", "paragraphs", "sentences", "rows", "cells", "pages", "blocks", "items", "data"]) {
+    const preferred = [
+      "title", "name", "sheet_name", "sheetName", "text", "content", "value", "v", "t",
+      "paragraph", "paragraphs", "sentences", "rows", "cells", "values", "sheets",
+      "columns", "headers", "pages", "blocks", "items", "data", "tables", "table"
+    ];
+    let hit = false;
+    for (const k of preferred) {
       if (Object.prototype.hasOwnProperty.call(node, k)) {
-        extractTextFromJsonNode(node[k], out);
+        hit = true;
+        extractTextFromJsonNode(node[k], out, depth + 1);
+      }
+    }
+    if (!hit) {
+      for (const [k, v] of Object.entries(node)) {
+        if (out.length > 800) break;
+        if (/^(?:id|uuid|md5|hash|style|font|color|border|width|height|format|type|code|index|row_idx|col_idx)$/i.test(k)) continue;
+        extractTextFromJsonNode(v, out, depth + 1);
       }
     }
   }
@@ -321,9 +343,14 @@ export function isPdfAiPath(pathname) {
     pathname.startsWith("/office/v5/ai/aigc/completions/correct/") ||
     pathname.startsWith("/office/v5/ai/ext/file/") ||
     pathname === "/office/v5/ai/generator/document/format" ||
+    pathname.startsWith("/office/v5/ai/generator/document/format/") ||
+    pathname.startsWith("/office/v5/ai/generator/document/point/") ||
+    pathname === "/office/v5/ai/generator/document/refresh_ks3link" ||
     pathname === "/office/v5/ai/generator/document/upload_url_batch" ||
     pathname.startsWith("/office/v5/ai/generator/document/quote/") ||
-    pathname.startsWith("/local/pdf-upload/")
+    pathname.startsWith("/local/pdf-upload/") ||
+    pathname.startsWith("/local/pdf-kdc/") ||
+    pathname.startsWith("/local/pdf-file/")
   );
 }
 
@@ -617,7 +644,36 @@ function buildInsightsSseFrames(sessionId, msgId, reply, modelName, extra = {}) 
 }
 
 export async function handlePdfAi(req, res, pathname, deps) {
-  /* ---------- 0. 本地 PDF 上传端点（PUT/POST /local/pdf-upload/<key>） ---------- */
+  /* ---------- 0. 本地 PDF 上传 / KDC / 文件直出端点 ---------- */
+  if (pathname.startsWith("/local/pdf-kdc/")) {
+    const kdcId = pathname.slice("/local/pdf-kdc/".length).replace(/\.json$/i, "");
+    const rec = kdcCatalogCache.get(kdcId);
+    const bodyText = rec ? rec.json : JSON.stringify({ tree: { blocks: [], children: [] }, prop: { page_props: [{ size: [595, 842], rotate: 0 }] } });
+    res.writeHead(200, {
+      "content-type": "application/json; charset=utf-8",
+      "access-control-allow-origin": "*",
+      "cache-control": "no-store"
+    });
+    return res.end(bodyText);
+  }
+  if (pathname.startsWith("/local/pdf-file/")) {
+    const fid = decodeURIComponent(pathname.slice("/local/pdf-file/".length));
+    let meta = null;
+    for (const [, e] of extUploads) { if (e.fileId === fid) { meta = e; break; } }
+    if (meta?.dir) {
+      const candidate = join(meta.dir, `combined.${meta.ext === "pdf" ? "pdf" : "dat"}`);
+      try {
+        const data = await readFile(candidate);
+        res.writeHead(200, {
+          "content-type": meta.ext === "pdf" ? "application/pdf" : "application/octet-stream",
+          "access-control-allow-origin": "*"
+        });
+        return res.end(data);
+      } catch { /* fallback below */ }
+    }
+    res.writeHead(200, { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*" });
+    return res.end(JSON.stringify({ code: 0, file_id: fid }));
+  }
   if (pathname.startsWith("/local/pdf-upload/")) {
     const key = pathname.slice("/local/pdf-upload/".length).replace(/[^a-zA-Z0-9._-]/g, "_") || `up-${Date.now()}`;
     const buf = await readRawBuffer(req);
@@ -1058,13 +1114,16 @@ export async function handlePdfAi(req, res, pathname, deps) {
     if (pathname === "/office/v5/ai/ext/file/info") {
       const reqUrl = new URL(req.url || pathname, `http://${req.headers.host || "127.0.0.1:8788"}`);
       const fid = String(reqUrl.searchParams.get("upload_file_id") || reqUrl.searchParams.get("file_id") || "");
+      const hostHdr = String(req.headers.host || "127.0.0.1:8788");
       let meta = null;
       for (const [, e] of extUploads) { if (e.fileId === fid) { meta = e; break; } }
+      const localUrl = fid ? `http://${hostHdr}/local/pdf-file/${encodeURIComponent(fid)}` : "";
       return finishJson(makeEnvelope({
         name: meta?.fileName || "",
         ext: meta?.ext || "pdf",
         size: meta?.bytes || 0,
-        url: ""
+        url: localUrl,
+        ks3_link: localUrl
       }));
     }
 
@@ -1092,6 +1151,200 @@ export async function handlePdfAi(req, res, pathname, deps) {
       degraded: true,
       message: `本地网关已接管 ext/file 路径 ${pathname}（兼容响应）`
     }));
+  }
+
+  /* ---------- 5a. PDF AI 导航：智能目录（/office/v5/ai/generator/document/format/pdf/interactive|background） ---------- */
+  if (
+    pathname === "/office/v5/ai/generator/document/format/pdf/interactive" ||
+    pathname === "/office/v5/ai/generator/document/format/pdf/background"
+  ) {
+    const hostHdr = String(req.headers.host || "127.0.0.1:8788");
+    const themeId = String(body?.theme_params?.theme_id || body?.file_id || body?.upload_file_id || "");
+    const themeName = String(body?.theme_params?.theme_name || body?.file_name || "PDF 文档");
+    const pageNum = Math.max(1, Number(body?.doc_params?.page_num || 1) || 1);
+    const pdfText = ctx.inlineText
+      || findPdfTextById([themeId, ...(ctx.extIds || [])])
+      || getLatestUploadedPdfText();
+
+    let headings = [];
+    if (pdfText) {
+      const messages = [
+        {
+          role: "system",
+          content: [
+            "你是 PDF 文档目录结构分析助手。请根据给定的 PDF 文本提炼 3~8 条清晰的多级目录标题。",
+            "只返回 JSON 数组，不要多余文字，格式：",
+            '[{"level":1,"title":"一、章节标题","page":0},{"level":2,"title":"1.1 小节标题","page":0}]',
+            "level 取 1 或 2；page 为从 0 开始的页码整数。"
+          ].join("\n")
+        },
+        { role: "user", content: `文件名：${themeName}（共 ${pageNum} 页）\n\nPDF 正文：\n${pdfText.slice(0, 6000)}` }
+      ];
+      try {
+        const out = await askLocalModel(deps, messages);
+        if (typeof deps.recordLastReply === "function" && out.reply) {
+          deps.recordLastReply(out.reply, "pdf-catalog");
+        }
+        const parsed = parseJsonLoose(out.reply);
+        const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.items) ? parsed.items : []);
+        for (const it of arr) {
+          const title = String(it?.title || it?.name || (typeof it === "string" ? it : "")).trim();
+          if (!title) continue;
+          const lvl = Math.min(3, Math.max(1, Number(it?.level) || 1));
+          const pg = Math.min(pageNum - 1, Math.max(0, Number(it?.page) || 0));
+          headings.push({ level: lvl, title: title.slice(0, 120), page: pg });
+        }
+        if (!headings.length && out.reply) {
+          for (const line of out.reply.split(/\r?\n/)) {
+            const cleaned = line.replace(/^[\s\-*#\d.、]+/, "").trim();
+            if (cleaned.length >= 2) headings.push({ level: 1, title: cleaned.slice(0, 120), page: 0 });
+            if (headings.length >= 6) break;
+          }
+        }
+      } catch { /* fallback below */ }
+    }
+    if (!headings.length) {
+      const firstLine = (pdfText || themeName).split(/\r?\n/).map((s) => s.trim()).find((s) => s.length >= 2) || themeName;
+      headings = [{ level: 1, title: firstLine.slice(0, 100), page: 0 }];
+    }
+
+    const blocks = headings.map((h, idx) => ({
+      id: String(idx + 1),
+      type: "paragraph",
+      page_index: h.page,
+      bounding_box: [48, 60 + idx * 32, 520, 86 + idx * 32],
+      para: { runs: [{ text: h.title }] }
+    }));
+    const byTag = new Map();
+    headings.forEach((h, idx) => {
+      const tag = `catalog_h${h.level}`;
+      if (!byTag.has(tag)) byTag.set(tag, []);
+      byTag.get(tag).push(String(idx + 1));
+    });
+    const formattingData = [...byTag.entries()].map(([tag_code, ids]) => ({ tag_code, ids }));
+    const kdcId = `kdc-${Date.now()}-${randExtToken()}`;
+    const kdcObj = {
+      tree: { blocks, children: [] },
+      prop: { page_props: Array.from({ length: pageNum }, () => ({ size: [595, 842], rotate: 0 })) }
+    };
+    kdcCatalogCache.set(kdcId, { json: JSON.stringify(kdcObj), at: Date.now() });
+    while (kdcCatalogCache.size > 64) kdcCatalogCache.delete(kdcCatalogCache.keys().next().value);
+
+    const frame = {
+      code: 0,
+      msg: "",
+      data: {
+        pdf_kdc_path: `http://${hostHdr}/local/pdf-kdc/${kdcId}.json`,
+        formatting_data: formattingData,
+        area_recog_data: []
+      }
+    };
+    const wantStream = body?.stream !== false;
+    if (wantStream) {
+      writeSseHeaders(res);
+      writeSseData(res, frame);
+      return res.end();
+    }
+    return finishJson(frame);
+  }
+
+  /* ---------- 5b. PDF AI 导航：关键信息提取（/office/v5/ai/generator/document/point/gen） ---------- */
+  if (pathname === "/office/v5/ai/generator/document/point/gen") {
+    const fileId = String(body?.file_id || body?.upload_file_id || "");
+    const pdfText = ctx.inlineText
+      || findPdfTextById([fileId, ...(ctx.extIds || [])])
+      || getLatestUploadedPdfText();
+
+    let docData = [];
+    if (pdfText) {
+      const messages = [
+        {
+          role: "system",
+          content: [
+            "你是 PDF 关键信息提炼助手。请从给定 PDF 文本中提炼 3~5 条最核心的关键信息。",
+            "只返回 JSON 数组，不要多余文字，格式：",
+            '[{"field":"项目名(2-8字)","primary":"核心值(不超过24字)","secondary":"简要说明"}]'
+          ].join("\n")
+        },
+        { role: "user", content: `PDF 正文：\n${pdfText.slice(0, 6000)}` }
+      ];
+      try {
+        const out = await askLocalModel(deps, messages);
+        if (typeof deps.recordLastReply === "function" && out.reply) {
+          deps.recordLastReply(out.reply, "pdf-keypoints");
+        }
+        const parsed = parseJsonLoose(out.reply);
+        const arr = Array.isArray(parsed)
+          ? parsed
+          : (Array.isArray(parsed?.data_list) ? parsed.data_list : (Array.isArray(parsed?.items) ? parsed.items : (Array.isArray(parsed?.keypoints) ? parsed.keypoints : [])));
+        for (const it of arr) {
+          const field = String(it?.field || it?.label || it?.title || "").trim();
+          const primary = String(it?.primary || it?.value || it?.content || "").trim();
+          if (!field && !primary) continue;
+          const idx = docData.length;
+          docData.push({
+            field: (field || "核心要点").slice(0, 30),
+            primary: (primary || field).slice(0, 28),
+            primary_source: [{ point_page_index: 0, point_bounding_boxes: { x1: 48, y1: 60 + idx * 30, x2: 520, y2: 88 + idx * 30 } }],
+            secondary: String(it?.secondary || (primary.length > 28 ? primary : "")).trim().slice(0, 240),
+            secondary_source: []
+          });
+        }
+        if (!docData.length && out.reply) {
+          const lines = out.reply.split(/\r?\n/).map((l) => l.replace(/^[\s\-*#\d.、]+/, "").trim()).filter((l) => l.length >= 2).slice(0, 4);
+          lines.forEach((ln, idx) => {
+            docData.push({
+              field: `要点 ${idx + 1}`,
+              primary: ln.slice(0, 28),
+              primary_source: [{ point_page_index: 0, point_bounding_boxes: { x1: 48, y1: 60 + idx * 30, x2: 520, y2: 88 + idx * 30 } }],
+              secondary: ln.length > 28 ? ln.slice(0, 240) : "",
+              secondary_source: []
+            });
+          });
+        }
+      } catch (error) {
+        docData.push({
+          field: "本地模型提示",
+          primary: "关键信息提取失败",
+          primary_source: [{ point_page_index: 0, point_bounding_boxes: { x1: 48, y1: 60, x2: 520, y2: 88 } }],
+          secondary: String(error.message || error).slice(0, 200),
+          secondary_source: []
+        });
+      }
+    }
+    if (!docData.length) {
+      docData.push({
+        field: "文档内容",
+        primary: "未检测到足够正文文本",
+        primary_source: [{ point_page_index: 0, point_bounding_boxes: { x1: 48, y1: 60, x2: 520, y2: 88 } }],
+        secondary: "请确认文档包含可识别文字或扫描图像。",
+        secondary_source: []
+      });
+    }
+
+    const frame = {
+      code: 0,
+      msg: "",
+      data: {
+        cache_hit: false,
+        data_list: [{ doc: "关键信息", doc_data: docData }]
+      }
+    };
+    const wantStream = body?.stream !== false;
+    if (wantStream) {
+      writeSseHeaders(res);
+      writeSseData(res, frame);
+      return res.end();
+    }
+    return finishJson(frame);
+  }
+
+  /* ---------- 5c. PDF 刷新 KS3 链接（/office/v5/ai/generator/document/refresh_ks3link） ---------- */
+  if (pathname === "/office/v5/ai/generator/document/refresh_ks3link") {
+    const hostHdr = String(req.headers.host || "127.0.0.1:8788");
+    const themeId = String(body?.theme_params?.theme_id || body?.file_id || "");
+    const localUrl = themeId ? `http://${hostHdr}/local/pdf-file/${encodeURIComponent(themeId)}` : "";
+    return finishJson(makeEnvelope({ ks3_link: localUrl, url: localUrl }, 0, "ok", ""));
   }
 
   /* ---------- 5. PDF 书签/大纲与文献引用扩展接口（kpdfaibookmark / kpdfaireference） ---------- */

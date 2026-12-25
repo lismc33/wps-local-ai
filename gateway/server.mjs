@@ -23,9 +23,9 @@ import {
 } from "./cowork-bridge.mjs";
 import { decryptRequest, encryptResponse, getEncryptionInfo } from "./ai-encryption.mjs";
 import { decodeV2Request } from "./v2-crypto.mjs";
-import { handleEtAi, isEtAiPath } from "./et-bridge.mjs";
+import { getLatestEtTableContext, handleEtAi, isEtAiPath } from "./et-bridge.mjs";
 import { handleWppAi, isWppAiPath } from "./wpp-bridge.mjs";
-import { handlePdfAi, isPdfAiPath } from "./pdf-bridge.mjs";
+import { getLatestUploadedPdfText, handlePdfAi, isPdfAiPath } from "./pdf-bridge.mjs";
 /* stage42：统一权益桩（/privilege_auth/v2/*、/office/v5/ai/ingress/privilege/*、function_list 全量启用）。
  * 必须在 isEtAiPath / isWppAiPath / isPdfAiPath 与 PASSTHROUGH 兜底之前分发；
  * DSH_ENTITLEMENT_STUB=0 时整体关闭，走原有各 bridge 逻辑（回退对照）。 */
@@ -548,7 +548,7 @@ const CORS_ALLOW_HEADERS = [
   "product-name", "intention-code", "x-action-id", "x-official-version",
   "x-client-component", "x-client-product", "x-client-type", "x-client-version",
   "x-client-channel", "x-client-language", "x-client-lang", "x-client-device-id",
-  "x-client-hdid1", "x-client-hdid3", "x-pop-token", "x-cc-product", "x-component",
+  "x-client-hdid1", "x-client-hdid3", "x-client-entrance", "x-pop-token", "x-cc-product", "x-component",
   "x-device-id", "x-product", "x-api-ver", "x-heartbeat", "x-event-type", "event_type",
   "x-encryption-algorithm", "x-encryption-param", "x-encryption-app-key", "x-encryption-id", "x-encryption-public-key",
   "client-type", "client-ver", "client-chan", "client-lang", "x-client-web", "x-user-token", "x-csrftoken",
@@ -1217,6 +1217,7 @@ async function apiDiag(req, res) {
       return sendJson(res, 200, { ok: true, diag: null });
     }
   } catch (error) {
+    res.__dshErrorSummary = String(error?.message || error).slice(0, 160);
     return sendJson(res, 500, { ok: false, error: error.message });
   }
 }
@@ -1326,6 +1327,43 @@ async function lingxiFetch(path, options = {}) {
     throw err;
   }
   return fetch(LINGXI_BASE + path, { ...options, headers: { ...lingxiHeaders(sid), ...(options.headers || {}) } });
+}
+
+async function apiLingxiLocalChat(req, res) {
+  let body = {};
+  try { body = await readJson(req); } catch { return sendJson(res, 400, { ok: false, error: "请求体必须是合法 JSON" }); }
+  const prompt = String(body?.prompt || "").trim();
+  if (!prompt) return sendJson(res, 400, { ok: false, error: "prompt 不能为空" });
+  const etTable = getLatestEtTableContext(10 * 60 * 1000);
+  const docText = getLatestUploadedPdfText(10 * 60 * 1000);
+  const ctxParts = [];
+  if (etTable) ctxParts.push(`当前 WPS 表格结构与数据：\n${etTable.slice(0, 5000)}`);
+  if (docText) ctxParts.push(`当前 WPS 文档正文内容：\n${docText.slice(0, 5000)}`);
+  const userContent = ctxParts.length
+    ? `${ctxParts.join("\n\n")}\n\n用户需求：${prompt}`
+    : prompt;
+  const messages = [
+    {
+      role: "system",
+      content: "你是嵌在 WPS 灵犀面板中的本地 AI 助手，擅长 Excel 表格解读与公式分析、PDF/Word 文档总结与问答、PPT 大纲创作。请直接基于提供的文档/表格内容给出清晰、结构化的中文回答。"
+    },
+    { role: "user", content: userContent }
+  ];
+  try {
+    const model = selectedModel({ modelProfile: body?.modelProfile || process.env.DSH_COWORK_MODEL_PROFILE || "api" });
+    const plan = await callModelLogged("/api/lingxi/local-chat", { ...config, model }, messages);
+    const reply = String(plan?.reply || "").trim() || "已完成分析。";
+    recordLastReply(reply, "lingxi-local");
+    return sendJson(res, 200, {
+      ok: true,
+      reply,
+      model: String(model?.name || "local-model"),
+      hasDocContext: ctxParts.length > 0
+    });
+  } catch (error) {
+    res.__dshErrorSummary = String(error?.message || error).slice(0, 160);
+    return sendJson(res, 502, { ok: false, error: String(error?.message || error) });
+  }
 }
 
 async function apiLingxiChat(req, res) {
@@ -1645,6 +1683,7 @@ async function forwardOfficial(req, res, pathname, url) {
 }
 
 const server = http.createServer(async (req, res) => {
+  const reqStartMs = Date.now();
   const url = new URL(req.url || "/", `http://${host}:${port}`);
   const pathname = url.pathname;
 
@@ -1661,6 +1700,19 @@ const server = http.createServer(async (req, res) => {
   const isLocalAdminApi = localAdminApiPrefixes.some((p) => pathname === p || pathname.startsWith(p + "/"));
   const shouldLog = !isLocalAdminApi && !pathname.startsWith("/v1/")
     && !pathname.startsWith("/addins/") && !pathname.startsWith("/favicon");
+  /* stage57：为所有非本地管理请求及任意 >=400 响应记录 method+url+status+耗时+错误摘要到 gateway.log，
+   * 便于第一时间定位 400/404/500 归因（不打印 Cookie/wps_sid/密钥/正文全文）。 */
+  res.on("finish", () => {
+    try {
+      const st = res.statusCode || 0;
+      const ms = Date.now() - reqStartMs;
+      if (st >= 400 || (shouldLog && req.method !== "OPTIONS" && pathname !== PARTS_AGG_PATH)) {
+        const comp = String(req.headers["x-client-component"] || req.headers["x-component"] || "");
+        const errTag = res.__dshErrorSummary ? ` err=${String(res.__dshErrorSummary).slice(0, 160)}` : "";
+        console.log(`[req] ${req.method} ${redactUrl(pathname)} -> ${st} ${ms}ms${comp ? ` comp=${comp}` : ""}${errTag}`);
+      }
+    } catch { /* ignore */ }
+  });
   let tee = null;
   if (shouldLog) {
     const { PassThrough } = await import("node:stream");
@@ -1714,10 +1766,12 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === "OPTIONS") {
+      const reqHdrs = String(req.headers["access-control-request-headers"] || "").trim();
+      const allowHdrs = reqHdrs ? `${CORS_ALLOW_HEADERS}, ${reqHdrs}` : CORS_ALLOW_HEADERS;
       res.writeHead(204, {
         "access-control-allow-origin": "*",
-        "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
-        "access-control-allow-headers": CORS_ALLOW_HEADERS,
+        "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
+        "access-control-allow-headers": allowHdrs,
         "access-control-max-age": "86400"
       });
       return res.end();
@@ -1784,9 +1838,13 @@ const server = http.createServer(async (req, res) => {
       if (HISTORY_PASSTHROUGH) return await forwardOfficial(req, res, pathname, url);
       return await apiHistory(req, res, historyMatch);
     }
-    /* 官方「历史会话」侧栏前置：加密信息。返回本地 RSA 公钥（格式同官方样本），
-     * 否则 SDK initConfig 抛 "invalid config"，侧栏在拉列表前就报「网络异常」。 */
-    if (pathname === "/office/v5/commons/security/encryption/info" && req.method === "GET") {
+    /* 官方「历史会话」侧栏与 V3/V5 加密组件前置：加密信息。返回本地 RSA 公钥（格式同官方样本），
+     * 否则 SDK initConfig 抛 "invalid config" 或 404，侧栏/表格助手直接报「网络异常」。
+     * stage57：同时覆盖 V3 路径 /ai_entry/v3/encrypted/info（ketaitoolbox 等组件使用）。 */
+    if (
+      (pathname === "/office/v5/commons/security/encryption/info" || pathname === "/ai_entry/v3/encrypted/info") &&
+      req.method === "GET"
+    ) {
       if (HISTORY_PASSTHROUGH) return await forwardOfficial(req, res, pathname, url);
       return sendJson(res, 200, { code: 0, msg: "success", data: await getEncryptionInfo(req), more: null });
     }
@@ -1899,6 +1957,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/api/ai-bridge/result" && req.method === "POST") return await apiBridgeResult(req, res);
     if (pathname === "/api/ai-bridge/chat" && req.method === "POST") return await apiBridgeChat(req, res);
     if (pathname === "/api/ai-bridge/status" && req.method === "GET") return sendJson(res, 200, { ok: true, online: bridgeOnline(), lastPollAt: bridgeState.lastPollAt, lastResultAt: bridgeState.lastResultAt, pending: bridgeState.tasks.length, waiters: bridgeState.waiters.length });
+    if (pathname === "/api/lingxi/local-chat" && req.method === "POST") return await apiLingxiLocalChat(req, res);
     if (pathname === "/api/lingxi/chat" && req.method === "POST") return await apiLingxiChat(req, res);
     if (pathname === "/api/lingxi/models" && req.method === "GET") return await apiLingxiModels(res);
     if (pathname === "/api/lingxi/balance" && req.method === "GET") return await apiLingxiBalance(res);
@@ -1909,6 +1968,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/v1/chat/completions" && req.method === "POST") return await apiV1Chat(req, res);
     return await serveStatic(req, res, pathname);
   } catch (error) {
+    res.__dshErrorSummary = String(error?.message || error).slice(0, 160);
     return sendJson(res, 500, { ok: false, error: error.message });
   }
 });

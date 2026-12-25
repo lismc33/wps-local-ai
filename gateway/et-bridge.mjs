@@ -21,8 +21,21 @@ export function isEtAiPath(pathname) {
     pathname.startsWith("/office/v5/ai/et/etagent/") ||
     pathname.startsWith("/office/v5/ai/et/etabtesting/") ||
     pathname.startsWith("/office/v5/ai/ingress/privilege/") ||
+    pathname === "/office/v5/ai/aigc/completions/intention" ||
     pathname.startsWith("/api/v2/")
   );
+}
+
+export function getLatestEtTableContext(maxAgeMs = 10 * 60 * 1000) {
+  const now = Date.now();
+  let best = null;
+  for (const [, v] of TABLE_CACHE.entries()) {
+    if (!v || !v.tableStruct || now - v.updatedAt > maxAgeMs) continue;
+    if (!best || v.updatedAt > best.updatedAt) best = v;
+  }
+  if (!best) return "";
+  const raw = typeof best.tableStruct === "string" ? best.tableStruct : JSON.stringify(best.tableStruct);
+  return raw.slice(0, 6000);
 }
 
 function pruneTableCache() {
@@ -278,7 +291,8 @@ export async function handleEtAi(req, res, pathname, deps) {
 
     if (pathname === "/api/v2/chatet/data_structured") {
       let rawTables = body?.biz_body?.biz_params?.tables || body?.tables || body?.table || "";
-      if (typeof rawTables === "string" && rawTables && body?.biz_body?.biz_params?.table_encoding === "gzip") {
+      const enc = body?.biz_body?.biz_params?.table_encoding || body?.biz_body?.biz_params?.tables_encoding || "";
+      if (typeof rawTables === "string" && rawTables && enc === "gzip") {
         try {
           rawTables = gunzipSync(Buffer.from(rawTables, "base64")).toString("utf8");
         } catch { /* keep raw */ }
@@ -625,6 +639,19 @@ export async function handleEtAi(req, res, pathname, deps) {
   }
 
   /* ---------- 1. 权限与配置/指令探测桩（保持表格 AI 面板畅通） ---------- */
+  if (pathname === "/office/v5/ai/aigc/completions/intention") {
+    const q = String(body?.session_info?.message?.content || body?.message?.content || body?.query || "").trim();
+    const isCond = /条件格式|标红|标黄|标绿|标蓝|高亮|背景色|填充色|字体颜色/i.test(q);
+    const isFormula = /公式|求和|求.*和|平均|最大|最小|统计|汇总|sum|average|vlookup|xlookup|if|count/i.test(q);
+    const fnCode = isCond ? "FORMATCONDITION" : (isFormula ? "RANGE_FORMULAS" : "CHAT");
+    return finishJson(makeEnvelope({
+      function_code: fnCode,
+      rewrite_query: q,
+      query_type: isFormula ? "formula" : "qa",
+      session_id: sessionId
+    }));
+  }
+
   if (pathname.startsWith("/office/v5/ai/ingress/privilege/")) {
     return finishJson(makeEnvelope({
       reason_code: 0,

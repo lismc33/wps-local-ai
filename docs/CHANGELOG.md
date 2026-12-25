@@ -3,6 +3,25 @@
 > 版本号与 GitHub Releases / `release/v*/MANIFEST.md` 一一对应；每版冻结快照见主工作区 `release/` 目录。
 > 详细阶段验收：`hook/stageNN_acceptance.md`；设计演进：`docs/WPS_AI模型接管_方案A_完整文档.md` §7.9–§7.13。
 
+## [未发布] — stage57（2026-12-25）
+
+### 修复 / 新增
+- **定位并修复 `lingxi.wps.cn` 右侧面板「服务异常，请稍后重试 (400)」**：
+  - 根因：WPS 原生侧经 P0 将 `/office/v5/ai/ext/file/uploads` 与 `/api/v2/chatet/data_structured` 路由到本地网关并获得本地 `dsh-file-*` ID，而右侧 `https://lingxi.wps.cn/` 面板受严格 CSP 限制仍直连官方云端，云端拒收本地 `dsh-file-*` 返回 400。
+  - 修复：网关新增 `POST /api/lingxi/local-chat`（自动关联最近上传的 Excel 表格 JSON / `TABLE_CACHE` 与 PDF OCR 正文并经 `callModelLogged` 调用本地模型）；`gateway/config-ui.html` 复用 `?embed=1` 同源 `iframe` 转发 `dsh-lingxi-local-chat` / `dsh-lingxi-local-reply`；`hook/stage31_network.js` 新增 `lingxiLocalBridge`（独立于 `⚙ API 设置` 入口），通过隐形 1×1 同源桥接 iframe 将 `lingxi.wps.cn` 错误态原地替换为本地模型真实回答。
+- **修复 PDF 左侧「AI 导航」（`kmultcatalog` 文档目录 & 关键信息）报错**：
+  - 根因：`isPdfAiPath()` 仅精确匹配 `/office/v5/ai/generator/document/format`，导致 `POST /office/v5/ai/generator/document/format/pdf/interactive` 落入 `serveStatic` 返回 404；同时 `GET /office/v5/ai/ext/file/info` 返回空 `url` 阻断 `point/gen`，且 `kmultcatalog` 未纳入 `pdfMainShim`。
+  - 修复：`gateway/pdf-bridge.mjs` 完整实现 `/office/v5/ai/generator/document/format/pdf/{interactive,background}`（SSE + `/local/pdf-kdc/<id>.json`）、`/office/v5/ai/generator/document/point/gen`（SSE + `primary_source`）、`/office/v5/ai/generator/document/refresh_ks3link` 及 `/local/pdf-file/<fid>`，并扩展 `extractTextFromJsonNode` 以正确提取 Excel `.json` 表格正文；`hook/stage31_network.js` 将 `kmultcatalog` 纳入 `pdfMainShim`。
+- **修复 Excel「AI 表格助手」（`ketaitoolbox`）V3 加密与意图接口 404**：
+  - 根因：`GET /ai_entry/v3/encrypted/info` 与 `POST /office/v5/ai/aigc/completions/intention` 未覆盖返回 404，导致表格助手弹出「网络异常，请稍后重试」。
+  - 修复：`gateway/server.mjs` 在 V3 加密路径复用 `getEncryptionInfo()`；`gateway/et-bridge.mjs` 新增 `/office/v5/ai/aigc/completions/intention` 并兼容 `tables_encoding="gzip"`；`hook/stage31_network.js` 在 `etEntShim` / `pdfMainShim` / `wppMainShim` 放行对应路径。
+- **网关可观测性与 CORS 补强**：
+  - `gateway/server.mjs` 新增 `[req] METHOD /path -> STATUS <ms>ms` 脱敏请求状态日志，并在 `CORS_ALLOW_HEADERS` 与 `OPTIONS` 预检中补齐 `x-client-entrance` 等动态请求头。
+- **自测与实机验收**：
+  - 新增 `gateway/stage57_lingxi_pdf_selftest.mjs`（7/7 PASS，隔离环境变量 + mock 上游）并加入 `npm run check`（39 步 EXIT=0）；真实 WPS 中 Excel `lingxi` 面板、PDF 左侧「AI 导航」（文档目录 + 关键信息）均返回本地模型结果且 `gateway_model_calls.jsonl` 新增 `ok:true` 行，「⚙ API 设置」入口完整保留。
+
+---
+
 ## [未发布] — stage56（2026-12-24）
 
 ### 新增 / 改进
