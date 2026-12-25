@@ -3,6 +3,20 @@
 > 版本号与 GitHub Releases / `release/v*/MANIFEST.md` 一一对应；每版冻结快照见主工作区 `release/` 目录。
 > 详细阶段验收：`hook/stageNN_acceptance.md`；设计演进：`docs/WPS_AI模型接管_方案A_完整文档.md` §7.9–§7.13。
 
+## [未发布] — stage60（2026-12-25）
+
+### 修复 / 新增
+- **修复 Word「AI 全文总结」只返回提示模板、未读取文档正文的问题**：
+  - 根因实证（`hook/wps_requests.jsonl`、`hook/gateway.log`、`hook/pdf_ocr.log`）：
+    1. Word 点「全文总结」后原生侧已通过 `/office/v5/ai/ext/file/uploads → parts → complete` 将完整 `.docx`（ZIP/OOXML 二进制）上传到本地网关，但 `gateway/pdf-bridge.mjs` 的 `extractTextFromUploadedPayload()` 仅处理 JSON / `%PDF-` / 纯文本，未解析 `.docx`（`word/document.xml`），导致 `textLen=0`；
+    2. `karticlewebcloudsummary` 浮窗随后请求 `POST /office/v5/ai/insights/summarizer/summarize` 时在 `session_info.refs[0].file.file_id` 携带本地 `dsh-file-*`，但 `extractPdfContext()` 未读取 `r.file.file_id` 且 `looksLikeOpaqueFileId()` 未识别 `dsh-file-*`，导致 `summarizer/summarize` 仅向模型发送 `"请帮我对整篇文章内容进行总结"`（正文为空），模型因此返回「请把文章正文粘贴到下方」的空白提示模板；
+    3. `gateway/model-client.mjs` 非流式调用默认附加 `response_format: { type: "json_object" }` 且对回复执行 `extractJson()`，导致文档正文含 JSON 代码块时自由文本总结被截断为单段 JSON 片段。
+  - 修复（最小改动，不改 WPS 安装目录，不破坏 stage58 浮窗自动隐藏入口）：
+    - `gateway/pdf-bridge.mjs`：新增纯 Node.js（`node:zlib`）OOXML ZIP 正文解析（`.docx` `word/document.xml` 含段落/表格/XML 实体解码，兼顾 `.pptx`/`.xlsx`），存储上限扩至 200,000 字；`extractPdfContext()` 补全 `refs[].file.file_id` 与 `dsh-file-*` / `dsh-ext-*` 识别；`summarizer/summarize` 新增 `summarizeDocumentText()`（短/中文档单次覆盖全文，超长文档按 `DSH_SUMMARIZE_SINGLE_PASS_CHARS` / `DSH_SUMMARIZE_CHUNK_CHARS` 分段 map-reduce 提炼再合并，输出 6 段中文 Markdown 结构）；
+    - `gateway/model-client.mjs`：新增 `options.rawText: true` 自由文本模式（跳过 `response_format: json_object` 与 `extractJson()` 截断），供全文总结链路使用。
+  - 实机验收（真实 WPS + 真实模型 `hy4flash-free[WorkBuddy,WorkBuddyIntl]`）：13 页 4995 字长文档副本（`textLen=10997`）与 `<500` 字短文档均在浮窗直出基于全文各章节的中文总结，`gateway_model_calls.jsonl` 新增真实模型 `ok:true` 记录，浮窗无 `⚙ API 设置` 入口遮挡。
+  - 新增隔离自测 `gateway/stage60_word_summary_selftest.mjs`（4/4：短文单次、长文 map-reduce、6 段结构与 `rawText` 防 JSON 截断、未知云端 `file_id` 降级），纳入 `npm run check`（43 步）。
+
 ## [未发布] — stage59-B（2026-12-25）
 
 ### 修复 / 新增

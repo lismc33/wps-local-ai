@@ -86,6 +86,9 @@ v1.2.1 起已修复：网关返回纯 JS `function Macro(){...}`（无围栏、�
 **Q18b. Word「审阅 → 校对 → AI 校对 / 公文校对 / 英文校对」还会弹「权益提示：WPS校对为会员功能」吗？**
 stage59-B 起已彻底打通：点「AI 校对 / 公文校对 / 英文校对」及「开始修改 / 修正」均不再弹权益提示，直接由本地模型生成真实校对建议并可逐条写入文档。实现上由 `hook/stage24_rewrite.js` 仅对 `kproofreadcmd.dll` 做进程内最小放行（`hasDocCheckPrivilege` `0xc3610`、`isTrialPayModel` `0xc7360`、`decryptData` `0xa18b0` 及 `vaf` 域限定改写），网关 `gateway/proofread-bridge.mjs` 完整桥接 `/doc-inspect/api/v2/proofread/*`（gzip + Base64 UTF-8 + SSE `ping` 保活）及 `text/correct` / `completions/correct`。排查时看 `hook\stage24_rewrite_<pid>.log` 中 `[P0 PROOFREAD-TIANCE]` / `[P0 PROOFREAD-ENT]` / `[P0 ENT REWRITE] vaf` 行，以及 `hook\gateway.log` 中 `[proofread-bridge]` 与 `hook\gateway_model_calls.jsonl` 里的 `ok:true` 记录。
 
+**Q18c. Word「WPS AI → 全文总结」只返回空白提示模板（要求粘贴正文）怎么办？**
+stage60 起已修复：WPS 原生侧会通过 `/office/v5/ai/ext/file/uploads → parts → complete` 上传当前 `.docx` 全文，网关 `gateway/pdf-bridge.mjs` 现内置纯 Node.js 的 OOXML 正文解析（提取 `word/document.xml` 全部段落与表格），自动关联 `session_info.refs[].file.file_id` 并将全文交给本地模型以 6 段结构输出中文摘要（超长文档自动按段落分段 map-reduce 提炼再合并，可通过 `DSH_SUMMARIZE_SINGLE_PASS_CHARS` / `DSH_SUMMARIZE_CHUNK_CHARS` 调整阈值）；同时 `gateway/model-client.mjs` 支持 `rawText` 纯文本模式，避免文档中出现 JSON 配置片段时总结被误截断。排查时查看 `hook\gateway.log` 中 `[pdf-bridge] ext-file complete ok ... textLen=` 与 `[pdf-bridge] summarize ok ... docLen=`。
+
 **Q19. 消息「复制」按钮在哪？**
 cowork 模式宿主没有原生复制入口（#8）。已通过主面板底部状态栏的 `📋 复制` 按钮（与 `⚙ API 设置` 同一组，位于 32px 底部安全区，不遮挡原生按钮）及 `⚙ API 设置` 浮层内的「复制本次结果」按钮（`GET /api/last-reply`）缓解。
 

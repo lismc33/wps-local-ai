@@ -89,6 +89,8 @@ async function streamChatCompletion(url, headers, body, onDelta, signal) {
  *   options.onDelta  —— 提供时优先走 OpenAI 兼容 stream:true（SSE），边收边回调；
  *                       上游不支持流式时自动退化为一次性返回（onDelta 收到整段）。
  *   options.signal   —— AbortSignal，停止生成时中断上游请求。
+ *   options.rawText  —— 为 true 时以纯文本/Markdown 模式调用（不传 response_format: json_object，
+ *                       也不对模型回复做 extractJson 截断，适用于全文总结等自由文本任务）。
  * 返回值与非流式一致：{ reply, ops, save }。
  */
 export async function callModel(config, messages, options = {}) {
@@ -112,13 +114,15 @@ export async function callModel(config, messages, options = {}) {
 
   let text = "";
   const onDelta = typeof options.onDelta === "function" ? options.onDelta : null;
+  const rawText = options.rawText === true;
   if (onDelta) {
     text = await streamChatCompletion(url, headers, body, onDelta, options.signal);
   } else {
+    const payload = rawText ? body : { ...body, response_format: { type: "json_object" } };
     const response = await fetch(url, {
       method: "POST",
       headers,
-      body: JSON.stringify({ ...body, response_format: { type: "json_object" } }),
+      body: JSON.stringify(payload),
       signal: options.signal
     });
     if (!response.ok) {
@@ -129,6 +133,7 @@ export async function callModel(config, messages, options = {}) {
     text = data?.choices?.[0]?.message?.content || "";
   }
 
+  if (rawText) return { reply: text, ops: [], save: false };
   const parsed = extractJson(text);
   if (parsed) return parsed;
   return { reply: text, ops: [], save: false };

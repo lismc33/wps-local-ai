@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { inflateRawSync } from "node:zlib";
 
 const execFileAsync = promisify(execFile);
 const PDF_UPLOAD_DIR = process.env.DSH_PDF_UPLOAD_DIR || resolve(dirname(fileURLToPath(import.meta.url)), "..", ".cache", "pdf-uploads");
@@ -161,14 +162,14 @@ function recordPdfUpload(entry) {
   if (recentPdfUploads.length > 24) recentPdfUploads.length = 24;
 }
 
-export function getLatestUploadedPdfText(maxAgeMs = 5 * 60 * 1000) {
+export function getLatestUploadedPdfText(maxAgeMs = 5 * 60 * 1000, maxChars = 12000) {
   const now = Date.now();
   const matched = recentPdfUploads
     .filter((item) => now - item.at <= maxAgeMs && item.text && item.text.trim())
     .slice(0, 12)
     .reverse();
   if (!matched.length) return "";
-  return matched.map((it) => it.text.trim()).join("\n\n").slice(0, 12000);
+  return matched.map((it) => it.text.trim()).join("\n\n").slice(0, maxChars);
 }
 
 async function runWinOcrOnImage(imagePath) {
@@ -300,11 +301,123 @@ function extractTextFromJsonNode(node, out, depth = 0) {
   }
 }
 
-function extractTextFromUploadedPayload(buf, contentType) {
+function decodeXmlEntities(str) {
+  return String(str || "")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const cp = parseInt(dec, 10);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : "";
+    });
+}
+
+/** 纯 Node 读取 ZIP 中央目录并解压匹配文件（支持 method 0 stored / method 8 deflate，不依赖外部工具）。 */
+function readZipEntriesByMatcher(buf, matchFn) {
+  const results = [];
+  if (!Buffer.isBuffer(buf) || buf.length < 22) return results;
+  let eocd = -1;
+  const minPos = Math.max(0, buf.length - 65557);
+  for (let i = buf.length - 22; i >= minPos; i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) return results;
+  const cdSize = buf.readUInt32LE(eocd + 12);
+  const cdOffset = buf.readUInt32LE(eocd + 16);
+  let p = cdOffset;
+  const cdEnd = Math.min(buf.length, cdOffset + cdSize);
+  while (p + 46 <= cdEnd) {
+    if (buf.readUInt32LE(p) !== 0x02014b50) break;
+    const method = buf.readUInt16LE(p + 10);
+    const compSize = buf.readUInt32LE(p + 20);
+    const nameLen = buf.readUInt16LE(p + 28);
+    const extraLen = buf.readUInt16LE(p + 30);
+    const commentLen = buf.readUInt16LE(p + 32);
+    const localOff = buf.readUInt32LE(p + 42);
+    const name = buf.subarray(p + 46, p + 46 + nameLen).toString("utf8");
+    p += 46 + nameLen + extraLen + commentLen;
+    if (!matchFn(name)) continue;
+    if (localOff + 30 > buf.length || buf.readUInt32LE(localOff) !== 0x04034b50) continue;
+    const lNameLen = buf.readUInt16LE(localOff + 26);
+    const lExtraLen = buf.readUInt16LE(localOff + 28);
+    const dataStart = localOff + 30 + lNameLen + lExtraLen;
+    if (dataStart + compSize > buf.length) continue;
+    const comp = buf.subarray(dataStart, dataStart + compSize);
+    try {
+      const data = method === 0 ? comp : (method === 8 ? inflateRawSync(comp) : null);
+      if (data) results.push({ name, data });
+    } catch { /* skip corrupt entry */ }
+  }
+  return results;
+}
+
+/** stage60：解析 OOXML（.docx / .pptx / .xlsx）ZIP 二进制正文，返回全文纯文本（保留段落换行）。 */
+function extractTextFromZipOoxml(buf, maxChars = 200000) {
+  const entries = readZipEntriesByMatcher(buf, (name) =>
+    name === "word/document.xml" ||
+    /^ppt\/slides\/slide\d+\.xml$/i.test(name) ||
+    name === "xl/sharedStrings.xml"
+  );
+  if (!entries.length) return "";
+  const docEntry = entries.find((e) => e.name === "word/document.xml");
+  if (docEntry) {
+    const xml = docEntry.data.toString("utf8");
+    const paras = [];
+    for (const rawPara of xml.split(/<\/w:p>/)) {
+      let line = "";
+      for (const m of rawPara.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\b[^>]*\/>|<w:br\b[^>]*\/>/g)) {
+        if (m[1] !== undefined) line += m[1];
+        else if (m[0].startsWith("<w:tab")) line += "\t";
+        else line += "\n";
+      }
+      const cleaned = decodeXmlEntities(line).trim();
+      if (cleaned) paras.push(cleaned);
+    }
+    return paras.join("\n").slice(0, maxChars);
+  }
+  const slideEntries = entries
+    .filter((e) => /^ppt\/slides\/slide(\d+)\.xml$/i.test(e.name))
+    .sort((a, b) => Number(a.name.match(/\d+/)?.[0] || 0) - Number(b.name.match(/\d+/)?.[0] || 0));
+  if (slideEntries.length) {
+    const out = [];
+    for (const sl of slideEntries) {
+      const xml = sl.data.toString("utf8");
+      const texts = [...xml.matchAll(/<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/g)]
+        .map((m) => decodeXmlEntities(m[1]).trim())
+        .filter(Boolean);
+      if (texts.length) out.push(texts.join(" "));
+    }
+    return out.join("\n").slice(0, maxChars);
+  }
+  const ssEntry = entries.find((e) => e.name === "xl/sharedStrings.xml");
+  if (ssEntry) {
+    const xml = ssEntry.data.toString("utf8");
+    const texts = [...xml.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)]
+      .map((m) => decodeXmlEntities(m[1]).trim())
+      .filter(Boolean);
+    return texts.join("\n").slice(0, maxChars);
+  }
+  return "";
+}
+
+function extractTextFromUploadedPayload(buf, contentType, extHint = "") {
   const ct = String(contentType || "").toLowerCase();
   if (ct.startsWith("image/")) return "";
   const head = buf.subarray(0, 8).toString("latin1");
   if (head.startsWith("\x89PNG") || head.startsWith("\xff\xd8\xff") || head.startsWith("GIF8")) return "";
+  if (buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04) {
+    const ooxml = extractTextFromZipOoxml(buf, 200000);
+    if (ooxml) return ooxml;
+  }
   const asText = buf.toString("utf8");
   const trimmed = asText.trim();
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
@@ -312,7 +425,7 @@ function extractTextFromUploadedPayload(buf, contentType) {
       const parsed = JSON.parse(trimmed);
       const out = [];
       extractTextFromJsonNode(parsed, out);
-      if (out.length) return out.join("\n").slice(0, 12000);
+      if (out.length) return out.join("\n").slice(0, 200000);
     } catch { /* ignore */ }
   }
   if (head.startsWith("%PDF-")) {
@@ -321,10 +434,14 @@ function extractTextFromUploadedPayload(buf, contentType) {
     for (const m of latin.matchAll(/\(([^()\\]{2,300})\)\s*Tj/g)) {
       parts.push(m[1]);
     }
-    return parts.join(" ").slice(0, 12000);
+    return parts.join(" ").slice(0, 200000);
   }
   if (ct.includes("text/") || ct.includes("json")) {
-    return trimmed.slice(0, 12000);
+    return trimmed.slice(0, 200000);
+  }
+  if (/^(?:txt|md|csv|log|xml|html|htm)$/i.test(String(extHint || ""))) {
+    const sample = buf.subarray(0, Math.min(buf.length, 1024));
+    if (!sample.includes(0)) return trimmed.slice(0, 200000);
   }
   return "";
 }
@@ -397,8 +514,8 @@ function looksLikeOpaqueFileId(val) {
   const s = String(val || "").trim();
   if (!s) return false;
   if (s.length <= 80 && /^[A-Za-z0-9_\-:./]+$/.test(s) && !/\s/.test(s)) {
-    // 短纯 ASCII 标识符（如 UUID / upload_xxx / 12345678）视为云端文件句柄
-    if (/^[0-9a-f-]{16,}$/i.test(s) || /^(?:file|upload|doc|kdocs|pdf)[_\-:]/i.test(s) || /^\d{6,}$/.test(s)) {
+    // 短纯 ASCII 标识符（如 UUID / upload_xxx / dsh-file-xxx / 12345678）视为云端或本地上传文件句柄
+    if (/^[0-9a-f-]{16,}$/i.test(s) || /^(?:file|upload|doc|kdocs|pdf|dsh-file|dsh-ext)[_\-:]/i.test(s) || /^\d{6,}$/.test(s)) {
       return true;
     }
   }
@@ -463,8 +580,13 @@ function extractPdfContext(body) {
       else if (r.trim()) refTexts.push(r.trim());
       continue;
     }
-    if (r.type === "file" || r?.attrs?.file_id || r?.file_id) {
+    if (r.type === "file" || r?.attrs?.file_id || r?.file_id || r?.file?.file_id || r?.file?.upload_file_id) {
       hasCloudFileRef = true;
+    }
+    for (const refFid of [r?.file?.file_id, r?.file?.upload_file_id, r?.attrs?.file_id, r?.file_id, r?.upload_file_id]) {
+      if (typeof refFid === "string" && refFid.trim() && !extIds.includes(refFid.trim())) {
+        extIds.push(refFid.trim());
+      }
     }
     const contentObj = r.content;
     const rawRefText =
@@ -524,11 +646,15 @@ function extractPdfContext(body) {
     hasCloudFileRef
   );
 
-  const inlineText = refTexts.join("\n\n").slice(0, 8000);
+  const fullRefText = refTexts.join("\n\n");
+  const inlineText = fullRefText.slice(0, 8000);
   const curPage = body?.cur_page !== undefined && body?.cur_page !== null ? String(body.cur_page) : "";
   const systemPromptType = String(body?.system_prompt?.prompt_type || body?.system_prompt?.type || "").trim();
+  const docFrom = String(body?.business_info?.audit_info?.from || "").trim();
+  const intentionCode = String(body?.business_info?.billing_info?.intention_code || "").trim();
+  const isWordDoc = /AI_WPS_DOC|wps_wps_read_docsummary/i.test(`${docFrom} ${intentionCode}`);
   const cloudFileOnly = hasCloudFileId && !inlineText;
-  /* stage53：ext 上传链路带来的 file_id 不再视为「云端私有文件」——正文在本地索引里可直接取到。 */
+  /* stage53/stage60：ext 上传链路带来的 file_id 不再视为「云端私有文件」——正文在本地索引里可直接取到。 */
   let extUploadedText = "";
   if (extIds.length) {
     extUploadedText = findPdfTextById(extIds);
@@ -536,8 +662,12 @@ function extractPdfContext(body) {
       return {
         userText,
         inlineText: inlineText || extUploadedText.slice(0, 8000),
+        fullText: fullRefText || extUploadedText,
         curPage,
         systemPromptType,
+        docFrom,
+        intentionCode,
+        isWordDoc,
         hasCloudFileId,
         cloudFileOnly: false,
         driveIds,
@@ -550,8 +680,12 @@ function extractPdfContext(body) {
   return {
     userText,
     inlineText,
+    fullText: fullRefText,
     curPage,
     systemPromptType,
+    docFrom,
+    intentionCode,
+    isWordDoc,
     hasCloudFileId,
     cloudFileOnly,
     driveIds,
@@ -584,13 +718,109 @@ function shouldDegradeCloudOnly(ctx, requireDocumentText = false) {
   return false;
 }
 
-async function askLocalModel(deps, messages) {
+async function askLocalModel(deps, messages, options = {}) {
   const model = deps.getModel();
-  const plan = await deps.callModel({ ...deps.config, model }, messages);
+  const plan = await deps.callModel({ ...deps.config, model }, messages, options);
   const reply = typeof plan?.reply === "string"
     ? plan.reply.trim()
     : (plan && typeof plan === "object" ? JSON.stringify(plan) : String(plan || "").trim());
   return { reply, parsed: plan, modelName: String(model?.name || "local-model") };
+}
+
+const SUMMARY_6SECTION_SYSTEM_PROMPT = [
+  "你是 WPS 文档总结助手。请严格基于用户提供的完整文档正文进行客观、准确的中文总结。",
+  "禁止输出空白模板、占位符或要求用户粘贴正文，不要编造原文未提及的事实。",
+  "总字数控制在 600~1200 字以内（短文档可更精炼至 200~500 字），简明扼要、重点突出，覆盖全文各主要章节的核心结论且便于浮窗快速阅读。",
+  "请严格按以下 6 段结构直接输出清晰的中文 Markdown 摘要：",
+  "1. **一句话总览**：概括全文主题与核心结论",
+  "2. **核心观点与主线**：提炼核心主张、叙述主线或技术/论证链条",
+  "3. **背景与对象**：说明时间、场景、涉及主体、系统或核心概念",
+  "4. **关键内容与证据**：分点列出各章节关键事实、数据、步骤、案例或配置要点",
+  "5. **结构推进**：简述全文各章节/部分如何依次展开",
+  "6. **结论、影响与后续**：总结最终判断、落地成效、遗留问题与后续建议"
+].join("\n");
+
+function splitTextIntoParagraphChunks(text, chunkChars) {
+  const cleaned = String(text || "").trim();
+  if (!cleaned) return [];
+  if (cleaned.length <= chunkChars) return [cleaned];
+  const paras = cleaned.split(/\n+/);
+  const chunks = [];
+  let cur = "";
+  const flush = () => {
+    if (cur.trim()) chunks.push(cur.trim());
+    cur = "";
+  };
+  for (const p of paras) {
+    if (!p.trim()) continue;
+    if (p.length > chunkChars) {
+      flush();
+      for (let i = 0; i < p.length; i += chunkChars) {
+        chunks.push(p.slice(i, i + chunkChars));
+      }
+      continue;
+    }
+    if (cur && cur.length + 1 + p.length > chunkChars) {
+      flush();
+    }
+    cur = cur ? `${cur}\n${p}` : p;
+  }
+  flush();
+  return chunks.slice(0, 24);
+}
+
+/** stage60：全文总结（短/中文档单次覆盖全文；超长文档分段 map-reduce 逐段提炼再合并为 6 段结构）。 */
+async function summarizeDocumentText(deps, docText, userText) {
+  const singlePassLimit = Math.max(1000, Number(process.env.DSH_SUMMARIZE_SINGLE_PASS_CHARS || 14000));
+  const chunkChars = Math.max(800, Number(process.env.DSH_SUMMARIZE_CHUNK_CHARS || 8000));
+  const instruction = userText || "请基于以下完整文档正文输出结构化全文总结。";
+
+  if (docText.length <= singlePassLimit) {
+    const out = await askLocalModel(deps, [
+      { role: "system", content: SUMMARY_6SECTION_SYSTEM_PROMPT },
+      { role: "user", content: `文档全文（共 ${docText.length} 字）：\n${docText}\n\n用户指令：${instruction}` }
+    ], { rawText: true });
+    return { reply: out.reply || "已完成全文总结。", modelName: out.modelName, chunks: 1, mode: "single" };
+  }
+
+  const chunks = splitTextIntoParagraphChunks(docText, chunkChars);
+  const partials = new Array(chunks.length);
+  let lastModel = "local-model";
+  const concurrency = 2;
+  let nextIdx = 0;
+  const worker = async () => {
+    while (nextIdx < chunks.length) {
+      const idx = nextIdx++;
+      const out = await askLocalModel(deps, [
+        {
+          role: "system",
+          content: "你是长文档分段提炼助手。请提炼本段正文的核心主题、关键事实/数据/步骤、章节结构与结论，用简洁中文要点输出，保留具体名词与数字，不要编造。"
+        },
+        {
+          role: "user",
+          content: `这是整篇文档的第 ${idx + 1}/${chunks.length} 段正文：\n${chunks[idx]}`
+        }
+      ], { rawText: true });
+      partials[idx] = `【第 ${idx + 1}/${chunks.length} 段要点】\n${out.reply || ""}`;
+      if (out.modelName) lastModel = out.modelName;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, chunks.length) }, () => worker()));
+
+  const mergedNotes = partials.join("\n\n");
+  const finalOut = await askLocalModel(deps, [
+    { role: "system", content: SUMMARY_6SECTION_SYSTEM_PROMPT },
+    {
+      role: "user",
+      content: `以下是长文档（原文共 ${docText.length} 字，分 ${chunks.length} 段提炼）的全部段落要点，请合并去重后按 6 段结构输出完整的全文总结：\n\n${mergedNotes}\n\n用户指令：${instruction}`
+    }
+  ], { rawText: true });
+  return {
+    reply: finalOut.reply || "已完成全文总结。",
+    modelName: finalOut.modelName || lastModel,
+    chunks: chunks.length,
+    mode: "map-reduce"
+  };
 }
 
 function detectPdfTaskRole(pathname, systemPromptType) {
@@ -911,6 +1141,39 @@ export async function handlePdfAi(req, res, pathname, deps) {
       reply = buildCloudFileDegradedMessage(isSummarize ? "PDF 文档总结" : "PDF AI 内容处理");
       modelName = "local-degraded";
       degraded = true;
+    } else if (isSummarize) {
+      const uploadedText = !ctx.fullText
+        ? (findPdfTextById([...(ctx.extIds || []), body?.upload_file_id, body?.file_id, body?.upload_id]) || getLatestUploadedPdfText(5 * 60 * 1000, 200000))
+        : "";
+      const docText = ctx.fullText || ctx.inlineText || uploadedText;
+      if (docText) {
+        try {
+          const out = await summarizeDocumentText(deps, docText, ctx.userText);
+          reply = out.reply;
+          modelName = out.modelName;
+          try { console.log(`[pdf-bridge] summarize ok from=${ctx.docFrom || "-"} intention=${ctx.intentionCode || "-"} docLen=${docText.length} chunks=${out.chunks} mode=${out.mode} replyLen=${reply.length}`); } catch { /* ignore */ }
+        } catch (error) {
+          reply = `[本地网关] 文档全文总结调用失败：${error.message}（请检查 gateway/config.json 或右下角设置浮层）`;
+          modelName = "local-fallback";
+          degraded = true;
+        }
+      } else {
+        const userParts = [];
+        if (ctx.userText) userParts.push(`用户指令：${ctx.userText}`);
+        if (!userParts.length) userParts.push("请对当前内容进行简洁清晰的总结。");
+        try {
+          const out = await askLocalModel(deps, [
+            { role: "system", content: detectPdfTaskRole(pathname, ctx.systemPromptType) },
+            { role: "user", content: userParts.join("\n\n") }
+          ]);
+          reply = out.reply || "已完成处理。";
+          modelName = out.modelName;
+        } catch (error) {
+          reply = `[本地网关] PDF AI 调用失败：${error.message}（请检查 gateway/config.json 或右上角设置浮层）`;
+          modelName = "local-fallback";
+          degraded = true;
+        }
+      }
     } else {
       const userParts = [];
       const uploadedText = !ctx.inlineText
@@ -1065,7 +1328,7 @@ export async function handlePdfAi(req, res, pathname, deps) {
           && ((isPdf && !binaryImage) || binaryImage);
         const savedPath = entry.dir ? join(entry.dir, `combined.${isPdf ? "pdf" : "dat"}`) : "";
         try { if (savedPath) await writeFile(savedPath, buf); } catch { /* extraction proceeds on memory buffer */ }
-        extracted = extractTextFromUploadedPayload(buf, isPdf ? "application/pdf" : "application/octet-stream");
+        extracted = extractTextFromUploadedPayload(buf, isPdf ? "application/pdf" : "application/octet-stream", entry.ext);
         if (wantOcr && !extracted && savedPath) {
           ocr = await extractTextByPageWinOcr(savedPath, isPdf && !binaryImage);
           extracted = ocr.text;
