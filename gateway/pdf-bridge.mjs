@@ -441,7 +441,18 @@ function extractTextFromUploadedPayload(buf, contentType, extHint = "") {
   }
   if (/^(?:txt|md|csv|log|xml|html|htm)$/i.test(String(extHint || ""))) {
     const sample = buf.subarray(0, Math.min(buf.length, 1024));
-    if (!sample.includes(0)) return trimmed.slice(0, 200000);
+    if (!sample.includes(0)) {
+      if (/^(?:html|htm)$/i.test(String(extHint || "")) || /^<(?:!doctype|html|body|h1\s+data-id)/i.test(trimmed)) {
+        const stripped = trimmed
+          .replace(/<style[\s\S]*?<\/style>/gi, " ")
+          .replace(/<script[\s\S]*?<\/script>/gi, " ")
+          .replace(/<[^>]+>/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        return decodeXmlEntities(stripped).slice(0, 200000);
+      }
+      return trimmed.slice(0, 200000);
+    }
   }
   return "";
 }

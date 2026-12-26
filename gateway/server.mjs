@@ -1337,13 +1337,110 @@ async function lingxiFetch(path, options = {}) {
   return fetch(LINGXI_BASE + path, { ...options, headers: { ...lingxiHeaders(sid), ...(options.headers || {}) } });
 }
 
+const BAR_LEASE_TTL_MS = 4500;
+const barLeases = new Map();
+
+function pickBarLeader(now) {
+  for (const [k, v] of barLeases.entries()) {
+    if (!v || now - v.at > BAR_LEASE_TTL_MS) barLeases.delete(k);
+  }
+  let leader = null;
+  for (const entry of barLeases.values()) {
+    if (!leader) {
+      leader = entry;
+      continue;
+    }
+    if (entry.priority !== leader.priority) {
+      if (entry.priority > leader.priority) leader = entry;
+      continue;
+    }
+    if (entry.focusAt !== leader.focusAt) {
+      if (entry.focusAt > leader.focusAt) leader = entry;
+      continue;
+    }
+    if (entry.id < leader.id) leader = entry;
+  }
+  return leader ? leader.id : "";
+}
+
+async function apiUiBarLease(req, res) {
+  let body = {};
+  try { body = await readJson(req); } catch { return sendJson(res, 400, { ok: false, error: "invalid json" }); }
+  const id = String(body?.id || "").trim().slice(0, 80);
+  if (!id) return sendJson(res, 400, { ok: false, error: "id required" });
+  const now = Date.now();
+  const action = String(body?.action || "claim").trim().toLowerCase();
+  if (action === "release") {
+    barLeases.delete(id);
+    const leaderId = pickBarLeader(now);
+    return sendJson(res, 200, { ok: true, isLeader: false, leaderId, activeCount: barLeases.size });
+  }
+  const prev = barLeases.get(id);
+  const priority = Number.isFinite(Number(body?.priority)) ? Number(body.priority) : 50;
+  const focused = Boolean(body?.focused);
+  barLeases.set(id, {
+    id,
+    role: String(body?.role || "panel").slice(0, 40),
+    priority,
+    at: now,
+    focusAt: focused ? now : (prev?.focusAt || now)
+  });
+  const leaderId = pickBarLeader(now);
+  return sendJson(res, 200, {
+    ok: true,
+    isLeader: leaderId === id,
+    leaderId,
+    activeCount: barLeases.size
+  });
+}
+
+function sanitizeLingxiContext(raw) {
+  let s = String(raw || "").trim();
+  if (!s) return "";
+  if (/<(?:!doctype|html|body|style|script|div|p|h[1-6]|span)\b/i.test(s) || /data-id\s*=/i.test(s)) {
+    s = s
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&nbsp;/gi, " ")
+      .replace(/&amp;/gi, "&")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&quot;/gi, '"')
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+  return s;
+}
+
+function isGarbledLingxiText(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return true;
+  if (/--kd-|\.kd-stroke-width|\.kd-color-icon|stroke-width\s*:\s*var\(|fill\s*:\s*var\(--kd-/i.test(s)) return true;
+  if (/^\s*```(?:css|html)\b[\s\S]*(?:\.kd-|--kd-|<body|data-id=)/i.test(s)) return true;
+  if (/^\s*<(?:!doctype|html|body|style|script)\b/i.test(s) && /data-id\s*=/i.test(s)) return true;
+  const cssRules = s.match(/\.[a-z0-9_-]+\s*\{[^}]{4,}\}/gi);
+  if (cssRules && cssRules.length >= 2) return true;
+  return false;
+}
+
 async function apiLingxiLocalChat(req, res) {
   let body = {};
   try { body = await readJson(req); } catch { return sendJson(res, 400, { ok: false, error: "请求体必须是合法 JSON" }); }
-  const prompt = String(body?.prompt || "").trim();
-  if (!prompt) return sendJson(res, 400, { ok: false, error: "prompt 不能为空" });
-  const etTable = getLatestEtTableContext(10 * 60 * 1000);
-  const docText = getLatestUploadedPdfText(10 * 60 * 1000);
+  const rawPrompt = String(body?.prompt || "").trim();
+  if (!rawPrompt) return sendJson(res, 400, { ok: false, error: "prompt 不能为空" });
+  const etTable = sanitizeLingxiContext(getLatestEtTableContext(10 * 60 * 1000));
+  const docText = sanitizeLingxiContext(getLatestUploadedPdfText(10 * 60 * 1000));
+  const promptGarbled = isGarbledLingxiText(rawPrompt);
+  const prompt = promptGarbled
+    ? (etTable ? "请分析当前表格的核心数据并给出结论" : "请解读并总结当前文档的核心内容")
+    : rawPrompt;
+  const preview = prompt.replace(/[\r\n\t]+/g, " ").slice(0, 60);
+  try {
+    console.log(
+      `[lingxi-local-chat] promptLen=${rawPrompt.length} garbled=${promptGarbled} src=${String(body?.promptSrc || "-").slice(0, 24)} preview=${JSON.stringify(preview)} hasEt=${Boolean(etTable)} hasDoc=${Boolean(docText)}`
+    );
+  } catch { /* ignore */ }
   const ctxParts = [];
   if (etTable) ctxParts.push(`当前 WPS 表格结构与数据：\n${etTable.slice(0, 5000)}`);
   if (docText) ctxParts.push(`当前 WPS 文档正文内容：\n${docText.slice(0, 5000)}`);
@@ -1353,13 +1450,13 @@ async function apiLingxiLocalChat(req, res) {
   const messages = [
     {
       role: "system",
-      content: "你是嵌在 WPS 灵犀面板中的本地 AI 助手，擅长 Excel 表格解读与公式分析、PDF/Word 文档总结与问答、PPT 大纲创作。请直接基于提供的文档/表格内容给出清晰、结构化的中文回答。"
+      content: "你是嵌在 WPS 灵犀面板中的本地 AI 助手，擅长 Excel 表格解读与公式分析、PDF/Word 文档总结与问答、PPT 大纲创作。请直接用清晰、结构化的纯中文 Markdown 回答用户问题，绝不要输出原始 HTML 或 CSS 代码。"
     },
     { role: "user", content: userContent }
   ];
   try {
     const model = selectedModel({ modelProfile: body?.modelProfile || process.env.DSH_COWORK_MODEL_PROFILE || "api" });
-    const plan = await callModelLogged("/api/lingxi/local-chat", { ...config, model }, messages);
+    const plan = await callModelLogged("/api/lingxi/local-chat", { ...config, model }, messages, { rawText: true });
     const reply = String(plan?.reply || "").trim() || "已完成分析。";
     recordLastReply(reply, "lingxi-local");
     return sendJson(res, 200, {
@@ -1973,6 +2070,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/api/config/test" && req.method === "POST") return await apiConfigTest(req, res);
     if (pathname === "/api/last-reply" && req.method === "GET") return await apiLastReply(res);
     if (pathname === "/api/ui/settings-overlay.js" && req.method === "GET") return await apiSettingsOverlayJs(res);
+    if (pathname === "/api/ui/bar-lease" && req.method === "POST") return await apiUiBarLease(req, res);
     if (pathname === "/api/ui/config" && req.method === "GET") return await apiConfigUiHtml(res);
     if (pathname === "/api/status" && req.method === "GET") return await apiStatus(res);
     if (pathname === "/api/hook-status" && req.method === "GET") return await apiHookStatus(res);

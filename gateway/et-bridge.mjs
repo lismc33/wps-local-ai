@@ -67,6 +67,154 @@ function isValidCondFmtJs(code) {
   }
 }
 
+// stage62: normalize near-valid JS (enum names / RGB() / ActiveWorkbook) and parse user intent
+// deterministically so conditional formatting never silently drops the target column, threshold, or color.
+function normalizeCondFmtJs(code) {
+  let s = String(code || "").trim();
+  if (!s) return "";
+  if (/\b(End Sub|End With|End If|End Function|Dim\s+[A-Za-z_]|Set\s+[A-Za-z_]+\s*=)\b/i.test(s)) return "";
+  s = s
+    .replace(/Application\.ActiveWorkbook\.ActiveSheet/g, "Application.ActiveSheet")
+    .replace(/\bxlCellValue\b/g, "1")
+    .replace(/\bxlBetween\b/g, "1")
+    .replace(/\bxlNotBetween\b/g, "2")
+    .replace(/\bxlEqual\b/g, "3")
+    .replace(/\bxlNotEqual\b/g, "4")
+    .replace(/\bxlGreater\b/g, "5")
+    .replace(/\bxlLess\b/g, "6")
+    .replace(/\bxlGreaterEqual\b/g, "7")
+    .replace(/\bxlLessEqual\b/g, "8")
+    .replace(/\bRGB\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/gi, (_, r, g, b) => {
+      const rv = Math.max(0, Math.min(255, Number(r) || 0));
+      const gv = Math.max(0, Math.min(255, Number(g) || 0));
+      const bv = Math.max(0, Math.min(255, Number(b) || 0));
+      return String(rv + gv * 256 + bv * 65536);
+    });
+  return s;
+}
+
+function parseCondFmtSpec(question, tableCtx) {
+  const q = String(question || "");
+  const ctx = String(tableCtx || "");
+
+  // 1) Parse table row bounds from table_content (e.g. 表单区域为："A1:H9" or A1:A10)
+  let minRow = 1;
+  let maxRow = 10;
+  let hasHeaders = /表头数据为/.test(ctx);
+  const sheetRangeMatch = ctx.match(/表单区域为[：:]\s*["']?\$?([A-Z]+)\$?(\d+)\s*:\s*\$?([A-Z]+)\$?(\d+)["']?/i);
+  const anyRangeMatch = ctx.match(/\b\$?([A-Z]{1,3})\$?(\d+)\s*:\s*\$?([A-Z]{1,3})\$?(\d+)\b/i);
+  if (sheetRangeMatch) {
+    minRow = Number(sheetRangeMatch[2]) || 1;
+    maxRow = Number(sheetRangeMatch[4]) || 10;
+  } else if (anyRangeMatch) {
+    minRow = Number(anyRangeMatch[2]) || 1;
+    maxRow = Number(anyRangeMatch[4]) || 10;
+  }
+
+  // 2) Parse target range or column from question
+  let targetRange = "";
+  let explicitCol = "";
+  const qRangeMatch = q.match(/\b\$?([A-Z]{1,3})\$?(\d+)\s*:\s*\$?([A-Z]{1,3})\$?(\d+)\b/i);
+  if (qRangeMatch) {
+    targetRange = `${qRangeMatch[1].toUpperCase()}${qRangeMatch[2]}:${qRangeMatch[3].toUpperCase()}${qRangeMatch[4]}`;
+    explicitCol = qRangeMatch[1].toUpperCase();
+  } else {
+    const colMatch = q.match(/(?:第\s*)?([A-Z]{1,2})\s*列/i);
+    if (colMatch) {
+      explicitCol = colMatch[1].toUpperCase();
+    } else if (hasHeaders) {
+      for (const m of ctx.matchAll(/([A-Z]{1,2})1\s*:\s*["']([^"']+)["']/g)) {
+        const col = m[1].toUpperCase();
+        const header = m[2].trim();
+        if (header && q.includes(header)) {
+          explicitCol = col;
+          break;
+        }
+      }
+    }
+    if (explicitCol) {
+      const startRow = (hasHeaders && minRow === 1 && maxRow > 1) ? 2 : minRow;
+      targetRange = `${explicitCol}${startRow}:${explicitCol}${Math.max(startRow, maxRow)}`;
+    } else if (anyRangeMatch && !sheetRangeMatch) {
+      targetRange = `${anyRangeMatch[1].toUpperCase()}${anyRangeMatch[2]}:${anyRangeMatch[3].toUpperCase()}${anyRangeMatch[4]}`;
+    } else {
+      const selMatch = ctx.match(/选中区域为[：:]\s*["']?\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?["']?/i);
+      if (selMatch && selMatch[3] && selMatch[4]) {
+        targetRange = `${selMatch[1].toUpperCase()}${selMatch[2]}:${selMatch[3].toUpperCase()}${selMatch[4]}`;
+      } else if (selMatch) {
+        const col = selMatch[1].toUpperCase();
+        const startRow = (hasHeaders && minRow === 1 && maxRow > 1) ? 2 : minRow;
+        targetRange = `${col}${startRow}:${col}${Math.max(startRow, maxRow)}`;
+      } else {
+        targetRange = "A1:A10";
+      }
+    }
+  }
+
+  // 3) Parse operator & threshold(s)
+  let op = 5; // xlGreater
+  let formula1 = "50";
+  let formula2 = "";
+  let explicitThreshold = "";
+  const parseNum = (numStr, unit) => {
+    let n = Number(numStr);
+    if (!Number.isFinite(n)) return numStr;
+    if (unit === "万") n *= 10000;
+    else if (unit === "千") n *= 1000;
+    else if (unit === "百") n *= 100;
+    else if (unit === "%") n /= 100;
+    return String(n);
+  };
+  const betweenMatch = q.match(/(?:介于|在)\s*(-?\d+(?:\.\d+)?)\s*(万|千|百|%)?\s*(?:到|和|至|-|~)\s*(-?\d+(?:\.\d+)?)\s*(万|千|百|%)?/);
+  if (betweenMatch) {
+    op = 1;
+    formula1 = parseNum(betweenMatch[1], betweenMatch[2]);
+    formula2 = parseNum(betweenMatch[3], betweenMatch[4]);
+    explicitThreshold = formula1;
+  } else {
+    if (/大于等于|>=|不小于/.test(q)) op = 7;
+    else if (/小于等于|<=|不大于/.test(q)) op = 8;
+    else if (/不等于|!=|<>/.test(q)) op = 4;
+    else if (/小于|低于|少于|</.test(q)) op = 6;
+    else if (/大于|超过|高于|多于|>/.test(q)) op = 5;
+    else if (/等于|=/.test(q)) op = 3;
+
+    const numMatch = q.match(/(?:大于等于|小于等于|不小于|不大于|不等于|大于|超过|高于|多于|小于|低于|少于|等于|>=|<=|!=|<>|>|<|=)\s*(-?\d+(?:\.\d+)?)\s*(万|千|百|%)?/);
+    if (numMatch) {
+      formula1 = parseNum(numMatch[1], numMatch[2]);
+      explicitThreshold = formula1;
+    } else {
+      const bareNum = q.match(/(-?\d+(?:\.\d+)?)\s*(万|千|百|%)/);
+      if (bareNum) {
+        formula1 = parseNum(bareNum[1], bareNum[2]);
+        explicitThreshold = formula1;
+      }
+    }
+  }
+
+  // 4) Parse fill & font colors (BGR longs)
+  let fillColor = 255;       // red
+  let fontColor = 16777215;  // white
+  if (/绿|green/i.test(q)) { fillColor = 5287936; fontColor = 16777215; }
+  else if (/黄|yellow/i.test(q)) { fillColor = 65535; fontColor = 0; }
+  else if (/蓝|blue/i.test(q)) { fillColor = 12611584; fontColor = 16777215; }
+  else if (/橙|orange/i.test(q)) { fillColor = 49407; fontColor = 0; }
+  else if (/紫|purple/i.test(q)) { fillColor = 10498160; fontColor = 16777215; }
+  else if (/灰|gray|grey/i.test(q)) { fillColor = 12632256; fontColor = 0; }
+
+  const addCall = formula2
+    ? `rng.FormatConditions.Add(1, ${op}, "${formula1}", "${formula2}")`
+    : `rng.FormatConditions.Add(1, ${op}, "${formula1}")`;
+  const js = [
+    `var rng = Application.ActiveSheet.Range("${targetRange}");`,
+    `var fc = ${addCall};`,
+    `fc.Interior.Color = ${fillColor};`,
+    `fc.Font.Color = ${fontColor};`
+  ].join("\n");
+
+  return { targetRange, explicitCol, op, formula1, formula2, explicitThreshold, fillColor, fontColor, js };
+}
+
 function saveTableContext(sessionId, body) {
   if (!sessionId) return;
   pruneTableCache();
@@ -169,9 +317,9 @@ function extractFormulaFromText(reply, fallback = "=SUM(A1:A10)") {
   };
 }
 
-async function askLocalModel(deps, messages) {
+async function askLocalModel(deps, messages, options) {
   const model = deps.getModel();
-  const plan = await deps.callModel({ ...deps.config, model }, messages);
+  const plan = await deps.callModel({ ...deps.config, model }, messages, options);
   const reply = typeof plan?.reply === "string"
     ? plan.reply.trim()
     : (plan && typeof plan === "object" ? JSON.stringify(plan) : String(plan || "").trim());
@@ -423,19 +571,23 @@ export async function handleEtAi(req, res, pathname, deps) {
         );
 
       const condTableCtx = String(body?.biz_body?.biz_params?.table_content || body?.biz_body?.function_parameters?.tableContent || tableStr || "");
-      const condQuestion = String(body?.biz_body?.biz_params?.question || body?.biz_body?.biz_params?.question_content || userPrompt || "大于50标红");
+      const condQuestion = String(body?.biz_body?.biz_params?.question || body?.biz_body?.biz_params?.question_content || body?.biz_body?.function_parameters?.questionContent || userPrompt || "大于50标红");
+      const condSpec = isCondFmtTask ? parseCondFmtSpec(condQuestion, condTableCtx) : null;
 
       const messages = isCondFmtTask
         ? [
             {
               role: "system",
               content: [
-                "你是 WPS 表格条件格式助手。只返回一行 JSON，不要任何多余文字或注释，格式：",
-                '{"js":"var rng = Application.ActiveSheet.Range(\\"A1:A10\\"); var fc = rng.FormatConditions.Add(1, 5, \\"50\\"); fc.Interior.Color = 255; fc.Font.Color = 16777215;"}',
-                "Type: 1=xlCellValue, 2=xlExpression; Operator: 3=Equal, 5=Greater, 6=Less, 7=GreaterEqual, 8=LessEqual, 1=Between。"
+                "你是 WPS 表格条件格式 JS 宏生成器。只返回一行合法 JSON，不要任何多余解释、注释或 Markdown 围栏，格式：",
+                '{"js":"var rng = Application.ActiveSheet.Range(\\"<区域>\\"); var fc = rng.FormatConditions.Add(1, <操作符>, \\"<阈值>\\"); fc.Interior.Color = <BGR整数>; fc.Font.Color = <BGR整数>;"}',
+                "严格规则：",
+                "1. 必须根据表格上下文（表单区域、表头）与用户需求准确填写区域（例如用户说G列且表单区域为A1:H9且第1行为表头，则区域为G2:G9），严禁编造无关区域或阈值。",
+                "2. Type: 1=xlCellValue, 2=xlExpression；Operator: 1=Between, 3=Equal, 4=NotEqual, 5=Greater, 6=Less, 7=GreaterEqual, 8=LessEqual。必须直接写数字常量，禁止使用 VBA 语法或 xl* 枚举名。",
+                "3. 颜色必须用 BGR 整数：红色填充 255（白字 16777215）、绿色 5287936（白字 16777215）、黄色 65535（黑字 0）、蓝色 12611584（白字 16777215）、橙色 49407（黑字 0）。"
               ].join("\n")
             },
-            { role: "user", content: [condTableCtx.slice(0, 400), `需求：${condQuestion}`].filter(Boolean).join("\n") }
+            { role: "user", content: [condTableCtx.slice(0, 1200), `需求：${condQuestion}`].filter(Boolean).join("\n") }
           ]
         : isFormulaTask
           ? [
@@ -457,24 +609,33 @@ export async function handleEtAi(req, res, pathname, deps) {
       let replyText = "";
       let formulaOut = null;
       let modelName = "local-model";
-      try {
-        const out = await askLocalModel(deps, messages);
-        replyText = out.reply || "";
-        modelName = out.modelName;
-        if (typeof deps.recordLastReply === "function" && replyText) {
-          deps.recordLastReply(replyText, "et-v2");
-        }
-        if (isFormulaTask) {
-          formulaOut = extractFormulaFromText(replyText);
-        }
-      } catch (error) {
-        replyText = `[本地网关] 模型调用失败：${error.message}`;
-        modelName = "local-fallback";
-        if (isFormulaTask) {
-          formulaOut = {
-            formula: "=SUM(A1:A10)",
-            explanation: { summary: replyText, function_explain: "", args_explain: "" }
-          };
+      const condTimeoutMs = Number(process.env.DSH_CONDFMT_TIMEOUT_MS || 45000);
+      const maxAttempts = isCondFmtTask ? 2 : 1;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          const out = await askLocalModel(deps, messages, isCondFmtTask ? { timeoutMs: condTimeoutMs } : undefined);
+          replyText = out.reply || "";
+          modelName = out.modelName;
+          if (typeof deps.recordLastReply === "function" && replyText) {
+            deps.recordLastReply(replyText, "et-v2");
+          }
+          if (isFormulaTask) {
+            formulaOut = extractFormulaFromText(replyText);
+          }
+          break;
+        } catch (error) {
+          if (attempt < maxAttempts) {
+            try { console.log(`[et-bridge] condfmt attempt ${attempt} failed (${error?.message || error}), fast retrying...`); } catch { /* ignore */ }
+            continue;
+          }
+          replyText = `[本地网关] 模型调用失败：${error.message}`;
+          modelName = "local-fallback";
+          if (isFormulaTask) {
+            formulaOut = {
+              formula: "=SUM(A1:A10)",
+              explanation: { summary: replyText, function_explain: "", args_explain: "" }
+            };
+          }
         }
       }
 
@@ -497,6 +658,7 @@ export async function handleEtAi(req, res, pathname, deps) {
               const m = rawText.match(/```(?:javascript|js)?\s*\r?\n?([\s\S]*?)```/i);
               candidate = (m ? m[1] : rawText).trim();
             }
+            candidate = normalizeCondFmtJs(candidate);
             if (!isValidCondFmtJs(candidate)) {
               candidate = "";
             } else {
@@ -507,8 +669,17 @@ export async function handleEtAi(req, res, pathname, deps) {
               candidate = lines.join("\n").trim();
               if (!isValidCondFmtJs(candidate)) candidate = "";
             }
-            // stage49: verified via COM/real run — Interior.Color / Font.Color are BGR longs; red fill = 255 (0x0000FF), white font = 16777215.
-            return candidate || 'var rng = Application.ActiveSheet.Range("A1:A10");\nvar fc = rng.FormatConditions.Add(1, 5, "50");\nfc.Interior.Color = 255;\nfc.Font.Color = 16777215;';
+            // stage62: guard against model ignoring explicit column/threshold from user prompt
+            if (candidate && condSpec) {
+              if (condSpec.explicitCol && !new RegExp(`Range\\(["']\\$?${condSpec.explicitCol}\\$?\\d`, "i").test(candidate)) {
+                candidate = "";
+              }
+              if (candidate && condSpec.explicitThreshold && !candidate.includes(condSpec.explicitThreshold)) {
+                candidate = "";
+              }
+            }
+            // stage49/stage62: deterministic fallback uses parsed user column/range/threshold/color
+            return candidate || (condSpec ? condSpec.js : 'var rng = Application.ActiveSheet.Range("A1:A10");\nvar fc = rng.FormatConditions.Add(1, 5, "50");\nfc.Interior.Color = 255;\nfc.Font.Color = 16777215;');
           })()
         : "";
       const condFmtMacroOutput = isCondFmtTask

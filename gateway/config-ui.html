@@ -332,12 +332,41 @@
     if (!d || typeof d !== "object") return;
     if (d.type === "dsh-config-refresh") { loadConfig(); loadHookStatus(); }
     if (d.type === "dsh-copy-last-reply") { copyLastReply(true); }
+    if (d.type === "dsh-bar-lease") {
+      var lid = String(d.id || "");
+      apiFetch("/api/ui/bar-lease", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          id: lid,
+          role: String(d.role || "csp-panel"),
+          priority: Number(d.priority || 50),
+          action: String(d.action || "claim"),
+          focused: Boolean(d.focused)
+        })
+      }).then(function (res) {
+        var j = res.json || {};
+        notifyParent({
+          type: "dsh-bar-lease-result",
+          id: lid,
+          ok: Boolean(res.ok && j.ok),
+          isLeader: res.ok && j.ok ? Boolean(j.isLeader) : true,
+          leaderId: String(j.leaderId || "")
+        });
+      }).catch(function () {
+        notifyParent({ type: "dsh-bar-lease-result", id: lid, ok: false, isLeader: true, leaderId: "" });
+      });
+    }
     if (d.type === "dsh-lingxi-local-chat") {
       var reqId = String(d.reqId || "");
       apiFetch("/api/lingxi/local-chat", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ prompt: String(d.prompt || ""), contextHint: String(d.contextHint || "") })
+        body: JSON.stringify({
+          prompt: String(d.prompt || ""),
+          promptSrc: String(d.promptSrc || ""),
+          contextHint: String(d.contextHint || "")
+        })
       }).then(function (res) {
         var j = res.json || {};
         notifyParent({

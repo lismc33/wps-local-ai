@@ -12,6 +12,10 @@
 (function mountDshLocalAiSettings() {
   "use strict";
   try {
+    if (window.self !== window.top) {
+      try { document.documentElement.setAttribute("data-dsh-settings-ui", "subframe-skip"); } catch (e) {}
+      return;
+    }
     var ROOT_ID = "dsh-local-ai-settings-root";
     if (document.getElementById(ROOT_ID)) {
       try { document.documentElement.setAttribute("data-dsh-settings-ui", "mounted"); } catch (e) {}
@@ -50,7 +54,7 @@
     style.textContent = [
       ":host, * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif; }",
       ".dsh-bottom-bar { position: fixed; left: 0; right: 0; bottom: 0; height: 32px; z-index: 2147483641; pointer-events: auto; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 0 10px; background: rgba(248,250,252,0.96); border-top: 1px solid #e2e8f0; backdrop-filter: blur(6px); user-select: none; }",
-      ".dsh-bottom-bar.hidden-compact { display: none !important; }",
+      ".dsh-bottom-bar.hidden-compact, .dsh-bottom-bar.hidden-dup { display: none !important; }",
       ".dsh-bottom-bar.collapsed { left: auto; background: transparent; border-top: none; backdrop-filter: none; padding: 0 8px 4px 0; height: 28px; }",
       ".dsh-status-pill { margin-right: auto; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: #64748b; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
       ".dsh-status-dot { width: 6px; height: 6px; border-radius: 3px; background: #94a3b8; flex-shrink: 0; }",
@@ -226,6 +230,43 @@
     var collapsed = false;
     var fabCopyTimer = null;
     var resizeTimer = null;
+    var isHistorySidebar = /\/addons\/kwebaihistorysession\//i.test(String(location.pathname || ""));
+    var barId = "ov-" + (isHistorySidebar ? "history" : "panel") + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7);
+    var barPriority = isHistorySidebar ? 30 : 80;
+    var barRole = isHistorySidebar ? "history-sidebar" : "ai-panel";
+    var isLeader = !isHistorySidebar;
+
+    function syncBarLease(forceAction) {
+      try {
+        var action = forceAction || ((isCompactPopup() || document.hidden) ? "release" : "claim");
+        fetch(GATEWAY + "/api/ui/bar-lease", {
+          method: "POST",
+          cache: "no-store",
+          credentials: "omit",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            id: barId,
+            role: barRole,
+            priority: barPriority,
+            action: action,
+            focused: Boolean(document.hasFocus && document.hasFocus())
+          }),
+          keepalive: action === "release"
+        }).then(function (r) {
+          return r.json();
+        }).then(function (j) {
+          if (j && j.ok) {
+            isLeader = Boolean(j.isLeader);
+            updateDockVisibility();
+          }
+        }).catch(function () {
+          if (action === "claim") {
+            isLeader = true;
+            updateDockVisibility();
+          }
+        });
+      } catch (e) {}
+    }
 
     function isCompactPopup() {
       try {
@@ -247,11 +288,19 @@
       var compact = isCompactPopup();
       if (compact) {
         bottomBar.classList.add("hidden-compact");
+        bottomBar.classList.remove("hidden-dup");
         document.documentElement.removeAttribute("data-dsh-dock");
         document.documentElement.setAttribute("data-dsh-settings-mode", "hidden-compact");
         return;
       }
       bottomBar.classList.remove("hidden-compact");
+      if (!isLeader) {
+        bottomBar.classList.add("hidden-dup");
+        document.documentElement.removeAttribute("data-dsh-dock");
+        document.documentElement.setAttribute("data-dsh-settings-mode", "hidden-dup");
+        return;
+      }
+      bottomBar.classList.remove("hidden-dup");
       if (collapsed) {
         bottomBar.classList.add("collapsed");
         document.documentElement.removeAttribute("data-dsh-dock");
@@ -604,11 +653,20 @@
     refreshStatusBtn.addEventListener("click", loadHookStatus);
     window.addEventListener("resize", function () {
       if (resizeTimer) clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(updateDockVisibility, 100);
+      resizeTimer = setTimeout(function () {
+        updateDockVisibility();
+        syncBarLease();
+      }, 100);
     });
+    window.addEventListener("focus", function () { syncBarLease(); });
+    document.addEventListener("visibilitychange", function () { syncBarLease(); });
+    window.addEventListener("pagehide", function () { syncBarLease("release"); });
+    window.addEventListener("beforeunload", function () { syncBarLease("release"); });
+    setInterval(function () { if (host.isConnected) syncBarLease(); }, 1500);
 
     refreshStatusBar(null);
     updateDockVisibility();
+    syncBarLease();
     loadConfig();
 
     document.documentElement.setAttribute("data-dsh-settings-ui", "mounted");

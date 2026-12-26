@@ -84,13 +84,47 @@ async function streamChatCompletion(url, headers, body, onDelta, signal) {
   return text;
 }
 
+function createTimeoutSignal(outerSignal, timeoutMs) {
+  const ms = Number(timeoutMs);
+  if (!Number.isFinite(ms) || ms <= 0) {
+    return { signal: outerSignal, cleanup() {}, timedOut: () => false };
+  }
+  const ac = new AbortController();
+  let didTimeout = false;
+  const onOuterAbort = () => {
+    try { ac.abort(outerSignal?.reason); } catch { /* ignore */ }
+  };
+  if (outerSignal) {
+    if (outerSignal.aborted) {
+      onOuterAbort();
+    } else {
+      outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => {
+    didTimeout = true;
+    try { ac.abort(new Error(`timeout_${ms}ms`)); } catch { /* ignore */ }
+  }, ms);
+  return {
+    signal: ac.signal,
+    timedOut: () => didTimeout,
+    cleanup() {
+      clearTimeout(timer);
+      if (outerSignal) {
+        try { outerSignal.removeEventListener("abort", onOuterAbort); } catch { /* ignore */ }
+      }
+    }
+  };
+}
+
 /**
  * callModel(config, messages, options?)
- *   options.onDelta  —— 提供时优先走 OpenAI 兼容 stream:true（SSE），边收边回调；
- *                       上游不支持流式时自动退化为一次性返回（onDelta 收到整段）。
- *   options.signal   —— AbortSignal，停止生成时中断上游请求。
- *   options.rawText  —— 为 true 时以纯文本/Markdown 模式调用（不传 response_format: json_object，
- *                       也不对模型回复做 extractJson 截断，适用于全文总结等自由文本任务）。
+ *   options.onDelta   —— 提供时优先走 OpenAI 兼容 stream:true（SSE），边收边回调；
+ *                        上游不支持流式时自动退化为一次性返回（onDelta 收到整段）。
+ *   options.signal    —— AbortSignal，停止生成时中断上游请求。
+ *   options.timeoutMs —— 上游请求超时毫秒数（默认 75000ms，避免 Node 默认 300s 长尾卡死）。
+ *   options.rawText   —— 为 true 时以纯文本/Markdown 模式调用（不传 response_format: json_object，
+ *                        也不对模型回复做 extractJson 截断，适用于全文总结等自由文本任务）。
  * 返回值与非流式一致：{ reply, ops, save }。
  */
 export async function callModel(config, messages, options = {}) {
@@ -112,25 +146,42 @@ export async function callModel(config, messages, options = {}) {
     messages
   };
 
+  const defaultTimeout = Number(process.env.DSH_MODEL_TIMEOUT_MS || model.timeoutMs || 75000);
+  const timeoutMs = Number.isFinite(Number(options.timeoutMs)) && Number(options.timeoutMs) > 0
+    ? Number(options.timeoutMs)
+    : defaultTimeout;
+  const ts = createTimeoutSignal(options.signal, timeoutMs);
+
   let text = "";
   const onDelta = typeof options.onDelta === "function" ? options.onDelta : null;
   const rawText = options.rawText === true;
-  if (onDelta) {
-    text = await streamChatCompletion(url, headers, body, onDelta, options.signal);
-  } else {
-    const payload = rawText ? body : { ...body, response_format: { type: "json_object" } };
-    const response = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
-      signal: options.signal
-    });
-    if (!response.ok) {
-      const detail = await response.text();
-      throw new Error(`模型接口 ${response.status}：${detail.slice(0, 500)}`);
+  try {
+    if (onDelta) {
+      text = await streamChatCompletion(url, headers, body, onDelta, ts.signal);
+    } else {
+      const payload = rawText ? body : { ...body, response_format: { type: "json_object" } };
+      const response = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
+        signal: ts.signal
+      });
+      if (!response.ok) {
+        const detail = await response.text();
+        throw new Error(`模型接口 ${response.status}：${detail.slice(0, 500)}`);
+      }
+      const data = await response.json();
+      text = data?.choices?.[0]?.message?.content || "";
     }
-    const data = await response.json();
-    text = data?.choices?.[0]?.message?.content || "";
+  } catch (err) {
+    if (ts.timedOut()) {
+      const e = new Error(`模型接口超时（${timeoutMs}ms）`);
+      e.code = "MODEL_TIMEOUT";
+      throw e;
+    }
+    throw err;
+  } finally {
+    ts.cleanup();
   }
 
   if (rawText) return { reply: text, ops: [], save: false };
