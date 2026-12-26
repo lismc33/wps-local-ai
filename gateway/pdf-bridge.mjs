@@ -172,6 +172,23 @@ export function getLatestUploadedPdfText(maxAgeMs = 5 * 60 * 1000, maxChars = 12
   return matched.map((it) => it.text.trim()).join("\n\n").slice(0, maxChars);
 }
 
+/** stage63: 仅返回最近一次有效上传文档（含时间戳与文件名），避免跨标签页切换时混入旧文档正文。 */
+export function getLatestUploadedDocEntry(maxAgeMs = 10 * 60 * 1000, maxChars = 12000) {
+  const now = Date.now();
+  for (const item of recentPdfUploads) {
+    if (!item || now - item.at > maxAgeMs) continue;
+    const text = String(item.text || "").trim();
+    if (!text) continue;
+    return {
+      text: text.slice(0, maxChars),
+      fileName: String(item.fileName || ""),
+      ext: String(item.ext || ""),
+      at: Number(item.at || 0)
+    };
+  }
+  return null;
+}
+
 async function runWinOcrOnImage(imagePath) {
   if (process.platform !== "win32") return { text: "", langUsed: "", error: "non-win32" };
   try {

@@ -27,15 +27,21 @@ export function isEtAiPath(pathname) {
 }
 
 export function getLatestEtTableContext(maxAgeMs = 10 * 60 * 1000) {
+  const entry = getLatestEtTableEntry(maxAgeMs);
+  return entry ? entry.text : "";
+}
+
+/** stage63: 返回最近一次表格结构上下文及其时间戳，供 lingxi 面板做跨端上下文仲裁。 */
+export function getLatestEtTableEntry(maxAgeMs = 10 * 60 * 1000) {
   const now = Date.now();
   let best = null;
   for (const [, v] of TABLE_CACHE.entries()) {
     if (!v || !v.tableStruct || now - v.updatedAt > maxAgeMs) continue;
     if (!best || v.updatedAt > best.updatedAt) best = v;
   }
-  if (!best) return "";
+  if (!best) return null;
   const raw = typeof best.tableStruct === "string" ? best.tableStruct : JSON.stringify(best.tableStruct);
-  return raw.slice(0, 6000);
+  return { text: raw.slice(0, 6000), updatedAt: Number(best.updatedAt || 0) };
 }
 
 function pruneTableCache() {
@@ -438,15 +444,17 @@ export async function handleEtAi(req, res, pathname, deps) {
     }
 
     if (pathname === "/api/v2/chatet/data_structured") {
-      let rawTables = body?.biz_body?.biz_params?.tables || body?.tables || body?.table || "";
+      const origTables = body?.biz_body?.biz_params?.tables || body?.tables || body?.table || "";
+      let plainTables = origTables;
       const enc = body?.biz_body?.biz_params?.table_encoding || body?.biz_body?.biz_params?.tables_encoding || "";
-      if (typeof rawTables === "string" && rawTables && enc === "gzip") {
+      if (typeof plainTables === "string" && plainTables && (enc === "gzip" || plainTables.startsWith("H4sI"))) {
         try {
-          rawTables = gunzipSync(Buffer.from(rawTables, "base64")).toString("utf8");
+          plainTables = gunzipSync(Buffer.from(plainTables, "base64")).toString("utf8");
         } catch { /* keep raw */ }
       }
-      if (rawTables) saveTableContext(sessionId, { table_struct: rawTables });
+      if (plainTables) saveTableContext(sessionId, { table_struct: plainTables });
       const tablesKey = `tk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      // stage63: ketaitoolbox 期望 biz_info.tables 保持原始 gzip+base64（后续用 pako.inflate 解压并回传给 completion）
       return v2Ok({
         chat_sess_id: sessionId,
         session_id: sessionId,
@@ -455,7 +463,7 @@ export async function handleEtAi(req, res, pathname, deps) {
           biz_info: {
             code: 0,
             code_msg: "",
-            tables: rawTables || "",
+            tables: origTables || "",
             tables_key: tablesKey,
             formula_session_id: sessionId
           }
@@ -550,21 +558,28 @@ export async function handleEtAi(req, res, pathname, deps) {
         ""
       ).trim();
       let rawTables = body?.biz_body?.biz_params?.tables || body?.tables || body?.table || body?.table_struct || body?.originTables || "";
-      if (typeof rawTables === "string" && rawTables && (body?.biz_body?.biz_params?.table_encoding === "gzip" || body?.biz_body?.biz_params?.tables_encoding === "gzip")) {
+      if (typeof rawTables === "string" && rawTables && (body?.biz_body?.biz_params?.table_encoding === "gzip" || body?.biz_body?.biz_params?.tables_encoding === "gzip" || rawTables.startsWith("H4sI"))) {
         try {
           rawTables = gunzipSync(Buffer.from(rawTables, "base64")).toString("utf8");
         } catch { /* keep raw */ }
       }
+      const cachedTableStr = getLatestEtTableContext(15 * 60 * 1000);
       const tableStr = rawTables
-        ? (typeof rawTables === "string" ? rawTables : JSON.stringify(rawTables)).slice(0, 3500)
-        : "";
+        ? (typeof rawTables === "string" ? rawTables : JSON.stringify(rawTables)).slice(0, 5000)
+        : cachedTableStr.slice(0, 5000);
       const isCondFmtTask =
         bizSymbol === "et_condition" ||
         intentionCode === "wps_et_tableoperation_formatcondition" ||
         String(body?.biz_body?.function_code || "").includes("FORMATCONDITION") ||
         String(body?.biz_body?.biz_params?.extra?.function_type || "").toUpperCase() === "FORMATCONDITION";
+      const isAssistantChatOrAnalysis =
+        intentionCode === "wps_et_assistant_chat" ||
+        intentionCode === "wps_et_assistant_dataanalysis" ||
+        String(body?.biz_body?.function_code || "").toUpperCase() === "CHAT" ||
+        String(body?.biz_body?.function_code || "").toUpperCase() === "DATA_ANALYSIS";
+      const isDeepThink = Boolean(body?.biz_body?.switch_thinking);
       const isFormulaTask =
-        !isCondFmtTask && (
+        !isCondFmtTask && !isAssistantChatOrAnalysis && (
           pathname.includes("datamining") ||
           String(intentionCode || body?.task_type || body?.action || "").toLowerCase().includes("formula") ||
           /公式|求和|求.*和|平均|最大|最小|统计|汇总|sum|average|vlookup|xlookup|if|count/i.test(userPrompt)
@@ -601,10 +616,26 @@ export async function handleEtAi(req, res, pathname, deps) {
               },
               { role: "user", content: [tableStr ? `表格上下文：\n${tableStr}` : "", `用户需求：${userPrompt || "生成常用汇总公式"}`].filter(Boolean).join("\n\n") }
             ]
-          : [
-              { role: "system", content: "你是 WPS 表格 AI 助手。请用简洁清晰的中文回答用户问题。" },
-              { role: "user", content: [tableStr ? `表格上下文：\n${tableStr}` : "", userPrompt || "请分析当前表格数据"].filter(Boolean).join("\n\n") }
-            ];
+          : (() => {
+              const rawHist = Array.isArray(body?.history) ? body.history : [];
+              const histMsgs = rawHist
+                .slice(-8)
+                .map((h) => ({
+                  role: h?.role === "assistant" ? "assistant" : (h?.role === "user" ? "user" : ""),
+                  content: String(h?.content || "").trim().slice(0, 1500)
+                }))
+                .filter((h) => h.role && h.content);
+              return [
+                {
+                  role: "system",
+                  content: isDeepThink
+                    ? "你是 WPS 表格 AI 助手（深度思考模式）。请结合给定的真实表格数据，先梳理关键计算步骤，再给出准确、结构化的中文分析结论与具体数值。"
+                    : "你是 WPS 表格 AI 助手。请结合给定的真实表格数据，用简洁、准确、结构化的中文回答用户问题，给出真实汇总数值。"
+                },
+                ...histMsgs,
+                { role: "user", content: [tableStr ? `表格上下文：\n${tableStr}` : "", userPrompt || "请分析当前表格数据"].filter(Boolean).join("\n\n") }
+              ];
+            })();
 
       let replyText = "";
       let formulaOut = null;
@@ -613,7 +644,10 @@ export async function handleEtAi(req, res, pathname, deps) {
       const maxAttempts = isCondFmtTask ? 2 : 1;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
-          const out = await askLocalModel(deps, messages, isCondFmtTask ? { timeoutMs: condTimeoutMs } : undefined);
+          const callOpts = isCondFmtTask
+            ? { timeoutMs: condTimeoutMs }
+            : (!isFormulaTask ? { rawText: true } : undefined);
+          const out = await askLocalModel(deps, messages, callOpts);
           replyText = out.reply || "";
           modelName = out.modelName;
           if (typeof deps.recordLastReply === "function" && replyText) {
@@ -812,13 +846,19 @@ export async function handleEtAi(req, res, pathname, deps) {
   /* ---------- 1. 权限与配置/指令探测桩（保持表格 AI 面板畅通） ---------- */
   if (pathname === "/office/v5/ai/aigc/completions/intention") {
     const q = String(body?.session_info?.message?.content || body?.message?.content || body?.query || "").trim();
+    const scene = String(body?.audit_info?.scene || body?.scene || "");
+    const intentCode = String(body?.billing_info?.intention_code || body?.intention_code || "");
     const isCond = /条件格式|标红|标黄|标绿|标蓝|高亮|背景色|填充色|字体颜色/i.test(q);
+    const isExplicitFormula = /写公式|生成公式|公式|vlookup|xlookup|sumif|countif/i.test(q);
     const isFormula = /公式|求和|求.*和|平均|最大|最小|统计|汇总|sum|average|vlookup|xlookup|if|count/i.test(q);
-    const fnCode = isCond ? "FORMATCONDITION" : (isFormula ? "RANGE_FORMULAS" : "CHAT");
+    const isAssistant = scene === "et_assistant" || intentCode === "wps_et_assistant_intentrecognize";
+    const fnCode = isCond
+      ? "FORMATCONDITION"
+      : (isAssistant ? (isExplicitFormula ? "RANGE_FORMULAS" : "CHAT") : (isFormula ? "RANGE_FORMULAS" : "CHAT"));
     return finishJson(makeEnvelope({
       function_code: fnCode,
       rewrite_query: q,
-      query_type: isFormula ? "formula" : "qa",
+      query_type: fnCode === "RANGE_FORMULAS" ? "formula" : "qa",
       session_id: sessionId
     }));
   }
@@ -835,8 +875,16 @@ export async function handleEtAi(req, res, pathname, deps) {
 
   if (
     pathname === "/office/v5/ai/sheetpilot/configs/list" ||
+    pathname === "/office/v5/ai/et/etagent/api/v1/user/configs"
+  ) {
+    const reqKeys = Array.isArray(body?.params?.keys) ? body.params.keys : [];
+    const resMap = {};
+    for (const k of reqKeys) resMap[String(k)] = 0;
+    return finishJson(makeEnvelope({ res: resMap }));
+  }
+
+  if (
     pathname === "/office/v5/ai/sheetpilot/configs/update" ||
-    pathname === "/office/v5/ai/et/etagent/api/v1/user/configs" ||
     pathname === "/office/v5/ai/et/etagent/api/v1/user/configs/update" ||
     pathname === "/office/v5/ai/et/etabtesting/api/v1/features/batch_evaluate"
   ) {

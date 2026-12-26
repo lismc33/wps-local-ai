@@ -365,7 +365,9 @@
         body: JSON.stringify({
           prompt: String(d.prompt || ""),
           promptSrc: String(d.promptSrc || ""),
-          contextHint: String(d.contextHint || "")
+          contextHint: String(d.contextHint || ""),
+          history: Array.isArray(d.history) ? d.history.slice(-12) : [],
+          deepThink: Boolean(d.deepThink)
         })
       }).then(function (res) {
         var j = res.json || {};

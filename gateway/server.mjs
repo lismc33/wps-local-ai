@@ -23,9 +23,9 @@ import {
 } from "./cowork-bridge.mjs";
 import { decryptRequest, encryptResponse, getEncryptionInfo } from "./ai-encryption.mjs";
 import { decodeV2Request } from "./v2-crypto.mjs";
-import { getLatestEtTableContext, handleEtAi, isEtAiPath } from "./et-bridge.mjs";
+import { getLatestEtTableContext, getLatestEtTableEntry, handleEtAi, isEtAiPath } from "./et-bridge.mjs";
 import { handleWppAi, isWppAiPath } from "./wpp-bridge.mjs";
-import { getLatestUploadedPdfText, handlePdfAi, isPdfAiPath } from "./pdf-bridge.mjs";
+import { getLatestUploadedDocEntry, getLatestUploadedPdfText, handlePdfAi, isPdfAiPath } from "./pdf-bridge.mjs";
 /* stage59：Word 校对桥接（基础校对 text/correct、AI 校对 completions/correct、公文/英文校对 ai/stream）。
  * 必须位于 isEtAiPath（其 /api/v2/* 兜底）与 isPdfAiPath（其 completions/correct 分支）之前分发；
  * completions/correct 仅当 intention_code 为校对族时接管，其余仍归 pdf-bridge。 */
@@ -1429,29 +1429,50 @@ async function apiLingxiLocalChat(req, res) {
   try { body = await readJson(req); } catch { return sendJson(res, 400, { ok: false, error: "请求体必须是合法 JSON" }); }
   const rawPrompt = String(body?.prompt || "").trim();
   if (!rawPrompt) return sendJson(res, 400, { ok: false, error: "prompt 不能为空" });
-  const etTable = sanitizeLingxiContext(getLatestEtTableContext(10 * 60 * 1000));
-  const docText = sanitizeLingxiContext(getLatestUploadedPdfText(10 * 60 * 1000));
+  const etEntry = getLatestEtTableEntry(10 * 60 * 1000);
+  const docEntry = getLatestUploadedDocEntry(10 * 60 * 1000, 12000);
+  const etTable = sanitizeLingxiContext(etEntry?.text || "");
+  const docText = sanitizeLingxiContext(docEntry?.text || getLatestUploadedPdfText(10 * 60 * 1000));
   const promptGarbled = isGarbledLingxiText(rawPrompt);
   const prompt = promptGarbled
-    ? (etTable ? "请分析当前表格的核心数据并给出结论" : "请解读并总结当前文档的核心内容")
+    ? (etTable && (!docText || (etEntry?.updatedAt || 0) >= (docEntry?.at || 0))
+        ? "请分析当前表格的核心数据并给出结论"
+        : "请解读并总结当前文档的核心内容")
     : rawPrompt;
+  const rawHistory = Array.isArray(body?.history) ? body.history : [];
+  const historyMsgs = [];
+  for (const h of rawHistory.slice(-12)) {
+    const role = h?.role === "assistant" ? "assistant" : (h?.role === "user" ? "user" : "");
+    const content = sanitizeLingxiContext(h?.content || "").slice(0, 2000);
+    if (!role || !content || isGarbledLingxiText(content)) continue;
+    historyMsgs.push({ role, content });
+  }
+  const deepThink = Boolean(body?.deepThink);
+  // stage63: 按时间戳仲裁当前活动上下文，避免 Word/PDF 问答混入旧表格数据或反之
+  const etTs = Number(etEntry?.updatedAt || 0);
+  const docTs = Number(docEntry?.at || 0);
+  const useEt = Boolean(etTable) && (!docText || etTs > docTs || /表格|销售额|部门|区域|列|行|单元格|公式|透视|数据表/i.test(prompt));
+  const useDoc = Boolean(docText) && (!etTable || docTs >= etTs || /文档|PDF|章节|段落|全文|汇报|标题|上线/i.test(prompt));
   const preview = prompt.replace(/[\r\n\t]+/g, " ").slice(0, 60);
   try {
     console.log(
-      `[lingxi-local-chat] promptLen=${rawPrompt.length} garbled=${promptGarbled} src=${String(body?.promptSrc || "-").slice(0, 24)} preview=${JSON.stringify(preview)} hasEt=${Boolean(etTable)} hasDoc=${Boolean(docText)}`
+      `[lingxi-local-chat] promptLen=${rawPrompt.length} garbled=${promptGarbled} src=${String(body?.promptSrc || "-").slice(0, 24)} hist=${historyMsgs.length} deep=${deepThink} preview=${JSON.stringify(preview)} hasEt=${useEt} hasDoc=${useDoc}`
     );
   } catch { /* ignore */ }
   const ctxParts = [];
-  if (etTable) ctxParts.push(`当前 WPS 表格结构与数据：\n${etTable.slice(0, 5000)}`);
-  if (docText) ctxParts.push(`当前 WPS 文档正文内容：\n${docText.slice(0, 5000)}`);
+  if (useEt && etTable) ctxParts.push(`当前 WPS 表格结构与数据：\n${etTable.slice(0, 5000)}`);
+  if (useDoc && docText) ctxParts.push(`当前 WPS 文档正文内容${docEntry?.fileName ? `（${docEntry.fileName}）` : ""}：\n${docText.slice(0, 5000)}`);
   const userContent = ctxParts.length
     ? `${ctxParts.join("\n\n")}\n\n用户需求：${prompt}`
     : prompt;
   const messages = [
     {
       role: "system",
-      content: "你是嵌在 WPS 灵犀面板中的本地 AI 助手，擅长 Excel 表格解读与公式分析、PDF/Word 文档总结与问答、PPT 大纲创作。请直接用清晰、结构化的纯中文 Markdown 回答用户问题，绝不要输出原始 HTML 或 CSS 代码。"
+      content: deepThink
+        ? "你是嵌在 WPS 灵犀面板中的本地 AI 助手（深度思考模式），擅长 Excel 表格解读与数据分析、PDF/Word 文档总结与多轮问答、PPT 大纲创作。请基于给定文档或表格的真实内容，先简要梳理推理依据再给出清晰、结构化的纯中文 Markdown 回答，绝不要输出原始 HTML 或 CSS 代码。"
+        : "你是嵌在 WPS 灵犀面板中的本地 AI 助手，擅长 Excel 表格解读与数据分析、PDF/Word 文档总结与多轮问答、PPT 大纲创作。请基于给定文档或表格的真实内容直接用清晰、结构化的纯中文 Markdown 回答用户问题，绝不要输出原始 HTML 或 CSS 代码。"
     },
+    ...historyMsgs,
     { role: "user", content: userContent }
   ];
   try {
@@ -1463,7 +1484,8 @@ async function apiLingxiLocalChat(req, res) {
       ok: true,
       reply,
       model: String(model?.name || "local-model"),
-      hasDocContext: ctxParts.length > 0
+      hasDocContext: ctxParts.length > 0,
+      historyTurns: Math.floor(historyMsgs.length / 2)
     });
   } catch (error) {
     res.__dshErrorSummary = String(error?.message || error).slice(0, 160);

@@ -3,6 +3,23 @@
 > 版本号与 GitHub Releases / `release/v*/MANIFEST.md` 一一对应；每版冻结快照见主工作区 `release/` 目录。
 > 详细阶段验收：`hook/stageNN_acceptance.md`；设计演进：`docs/WPS_AI模型接管_方案A_完整文档.md` §7.9–§7.13。
 
+## [未发布] — stage63（2026-12-26）
+
+### 修复 / 新增
+- **打通 Word / PDF 文档问答与 Excel 核心问答执行流（6 项 P1 实机 PASS + 1 项联测）**：
+  - **Word / PDF「文档问答」（`W-06`、`F-05`）与多轮会话上下文**：
+    - `gateway/pdf-bridge.mjs` 新增 `getLatestUploadedDocEntry()`，仅返回最近一次有效上传文档及时间戳，避免跨标签页切换时混入旧文档正文；
+    - `gateway/server.mjs` 的 `/api/lingxi/local-chat` 新增跨端时间戳仲裁（按 `etEntry.updatedAt` vs `docEntry.at` 与提示词语义优先注入表格或文档上下文）、支持多轮 `history`（最多 12 条）与 `deepThink` 深度思考系统提示词；
+    - `gateway/config-ui.html` 与 `hook/stage31_network.js`（`lingxiLocalBridge` v5/6）补齐多轮对话历史传递、`deepThink` 状态透传，并扩展错误态检测覆盖「已停止内容生成 / 生成失败」提示。
+  - **Excel「AI 表格助手 / 快速问答 / AI 数据分析 / 深度思考」（`E-01`、`E-04`、`E-05`、`E-11`）**：
+    - `gateway/et-bridge.mjs` 修复 `/api/v2/chatet/data_structured` 回传字段：缓存解压后明文表格供模型读取，同时在 `biz_info.tables` 保持原始 gzip+base64 原样回传以兼容 `ketaitoolbox` 的 `pako.inflate`；
+    - `/office/v5/ai/aigc/completions/intention` 区分 `et_assistant` 场景的自然语言汇总问答（路由至 `CHAT`）与显式公式请求（`RANGE_FORMULAS`）；补齐 `/office/v5/ai/et/etagent/api/v1/user/configs` 的 `params.keys -> res` 映射；
+    - `/api/v2/chat/completion` 对 `wps_et_assistant_chat` / `wps_et_assistant_dataanalysis` 启用 `rawText: true`、自动回退至 `getLatestEtTableContext()` 缓存表格数据、支持 `history` 与 `switch_thinking` 深度思考模式；
+    - `hook/stage31_network.js` 升级 `etEntShim` 至 v2，在 `ketaitoolbox` 浮窗内直连 `/api/v2/chat/completion` 并渲染本地模型回答卡片（含「快速问答 / 深度思考」徽标、复制/重试/收起按钮），消除发送后停留在等待态的问题。
+  - **自测与实机验收**：
+    - 新增隔离自测 `gateway/stage63_qa_et_selftest.mjs`（4/4 PASS：Word/PDF 多轮+deepThink+最新文档隔离、Excel `data_structured` gzip 回传与意图分流、`/api/v2/chat/completion` 表格缓存与 `switch_thinking`、AI 数据分析跨端仲裁与静态契约），纳入 `npm run check`（46 步 EXIT=0）；
+    - 真实 WPS 实机验证 `W-06`、`F-05`、`E-01`、`E-04`、`E-05`、`E-11` 全部 PASS（`gateway_model_calls.jsonl` 新增 5 条真实模型 `ok:true` 记录），`W-19` 联测确认 Ribbon 开关可切换（PARTIAL，跨进程 Qt->WebView 状态未暴露）。
+
 ## [未发布] — stage60（2026-12-25）
 
 ### 修复 / 新增

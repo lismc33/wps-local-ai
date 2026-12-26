@@ -89,6 +89,13 @@ stage59-B 起已彻底打通：点「AI 校对 / 公文校对 / 英文校对」�
 **Q18c. Word「WPS AI → 全文总结」只返回空白提示模板（要求粘贴正文）怎么办？**
 stage60 起已修复：WPS 原生侧会通过 `/office/v5/ai/ext/file/uploads → parts → complete` 上传当前 `.docx` 全文，网关 `gateway/pdf-bridge.mjs` 现内置纯 Node.js 的 OOXML 正文解析（提取 `word/document.xml` 全部段落与表格），自动关联 `session_info.refs[].file.file_id` 并将全文交给本地模型以 6 段结构输出中文摘要（超长文档自动按段落分段 map-reduce 提炼再合并，可通过 `DSH_SUMMARIZE_SINGLE_PASS_CHARS` / `DSH_SUMMARIZE_CHUNK_CHARS` 调整阈值）；同时 `gateway/model-client.mjs` 支持 `rawText` 纯文本模式，避免文档中出现 JSON 配置片段时总结被误截断。排查时查看 `hook\gateway.log` 中 `[pdf-bridge] ext-file complete ok ... textLen=` 与 `[pdf-bridge] summarize ok ... docLen=`。
 
+**Q18d. Word/PDF「文档问答」与 Excel「AI 表格助手 / 快速问答 / AI 数据分析 / 深度思考」怎么用？**
+stage63 起已全部打通本地模型：
+- **Word / PDF 文档问答**：点击 `WPS AI -> 文档问答` 后直接在右侧面板输入针对当前文档的具体问题（支持多轮上下文追问），网关自动按时间戳关联最近上传的当前文档正文（不会混入之前切换过的旧文档/旧表格）。
+- **Excel AI 表格助手 / 快速问答 / 深度思考**：点击 `AI 表格助手` 或 `快速问答`，可选开启浮窗内的「深度思考」开关，发送自然语言汇总/统计问题（如「汇总各区域销售额，哪个部门销售额最高？」），浮窗内直接展示本地模型回答卡片（带模型名、`快速问答`/`深度思考` 徽标与复制/重试按钮），不再停在等待态；显式要求「写公式」时仍自动分流至公式生成链路。
+- **Excel AI 数据分析**：点击 `AI 数据分析` 后在右侧面板发送分析问题，网关自动注入当前工作表结构与数据并输出排名、占比与公式建议。
+- 已知细节：Word Ribbon 顶部的「深度思考」按钮为原生 Qt 开关，暂未同步状态到右侧 `lingxi` WebView DOM；若需深度思考提示词，请在 Excel 表格助手浮窗或 WebView 内切换深度思考开关。
+
 **Q19. 消息「复制」按钮在哪？**
 cowork 模式宿主没有原生复制入口（#8）。已通过主面板底部状态栏的 `📋 复制` 按钮（与 `⚙ API 设置` 同一组，位于 32px 底部安全区，不遮挡原生按钮）及 `⚙ API 设置` 浮层内的「复制本次结果」按钮（`GET /api/last-reply`）缓解。
 

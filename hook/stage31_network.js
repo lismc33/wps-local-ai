@@ -524,12 +524,12 @@
         "  var etRe=/\\/addons\\/(?:pool\\/[^\\/]+\\/)?(?:ketaitoolbox(?:_[^\\/]+)?\\/(?:entry|index|popup|customDialog)\\.html|ketaidataanalysis(?:_[^\\/]+)?\\/webview\\/(?:entry|widget|dialog)\\.html|ketaiconditionalformat(?:_[^\\/]+)?\\/webview\\/entry\\.html)$/i;",
         "  var isEtPage=(pr==='file:'||/^https:\\/\\/[a-z0-9-]+\\.local\\.wps\\.cn$/i.test(o))&&etRe.test(p);",
         "  if(!isEtPage)return;",
-        "  if(window.__DSH_ET_ENT_SHIM_V1__)return;",
-        "  window.__DSH_ET_ENT_SHIM_V1__=1;",
+        "  if(window.__DSH_ET_ENT_SHIM_V2__)return;",
+        "  window.__DSH_ET_ENT_SHIM_V2__=1;",
         "  var gateway='http://127.0.0.1:8788';",
         "  var dropRe=/^(cookie|authorization|x-pop-token|x-user-token|x-csrftoken)$/i;",
         "  var dropList=['cookie','authorization','x-pop-token','x-user-token','x-csrftoken'];",
-        "  var marker={page:p,ver:1,transport:'fetch+xhr',fetch:false,xhr:false,wpsReq:false,wpsReqId:null,wpsEnc:false,wpsEncId:null,loadReq:false,loadReqId:null,err:''};",
+        "  var marker={page:p,ver:2,transport:'fetch+xhr',fetch:false,xhr:false,wpsReq:false,wpsReqId:null,wpsEnc:false,wpsEncId:null,loadReq:false,loadReqId:null,toolboxBridge:false,err:''};",
         "  function saveMarker(){try{document.documentElement.setAttribute('data-dsh-et-ent-shim',JSON.stringify(marker))}catch(x){}}",
         "  function normPrivPath(u){try{if(!u)return '';var p=String(u.pathname||'');if(u.protocol==='file:')p=p.replace(/^\\/[A-Za-z]:(?=\\/)/,'');return p;}catch(x){return ''}}",
         "  function isPrivPath(u){var np=normPrivPath(u);return np.indexOf('/privilege_auth/')===0||np==='/ai_entry/v3/encrypted/info'||np==='/office/v5/ai/aigc/completions/intention'}",
@@ -595,6 +595,72 @@
         "  }",
         "  saveMarker();",
         "  patchEtModules(0);",
+        "  /* stage63: AI 表格助手 / 快速问答 / 深度思考 本地模型执行桥接（ketaitoolbox entry/popup） */",
+        "  if(/\\/ketaitoolbox(?:_[^\\/]+)?\\/(?:entry|popup)\\.html$/i.test(p)&&nativeFetch&&!window.__DSH_ET_TOOLBOX_BRIDGE__){",
+        "    window.__DSH_ET_TOOLBOX_BRIDGE__=1;marker.toolboxBridge=true;saveMarker();",
+        "    var tbBusy=false,tbLastPrompt='',tbLastAt=0,tbHistory=[];",
+        "    function readTbPrompt(){",
+        "      try{",
+        "        var els=document.querySelectorAll('textarea,input[type=\"text\"],[contenteditable=\"true\"]');",
+        "        for(var i=els.length-1;i>=0;i--){",
+        "          var el=els[i];if(!el||el.closest('#dsh-et-toolbox-result')||el.closest('#dsh-local-ai-settings-root'))continue;",
+        "          var v=String(el.value!==undefined?el.value:(el.innerText||'')).replace(/AI\\s*快速问答/g,'').trim();",
+        "          if(v.length>=2&&v.length<=800)return v;",
+        "        }",
+        "      }catch(e){}",
+        "      return '';",
+        "    }",
+        "    function isTbQuickQa(){try{return /AI\\s*快速问答/.test(String(document.body&&document.body.innerText||''));}catch(e){return false;}}",
+        "    function isTbDeepThink(){try{var els=document.querySelectorAll('button,[role=\"button\"],div,span');for(var i=0;i<els.length;i++){var t=String(els[i].innerText||'').trim();if(t!=='深度思考')continue;var cls=String(els[i].className||'')+' '+String((els[i].parentElement&&els[i].parentElement.className)||'');if(els[i].getAttribute('aria-pressed')==='true'||/active|selected|checked|primary|on|purple|open/i.test(cls))return true;var cs=window.getComputedStyle?window.getComputedStyle(els[i]):null;if(cs&&/rgb\\((?:1[0-4]\\d|[6-9]\\d),\\s*(?:[3-9]\\d|1[0-2]\\d),\\s*(?:2[0-5]\\d|1[89]\\d)/i.test(String(cs.color||'')+' '+String(cs.backgroundColor||'')))return true;}}catch(e){}return false;}",
+        "    function ensureTbPanel(){",
+        "      var box=document.getElementById('dsh-et-toolbox-result');",
+        "      if(!box){",
+        "        box=document.createElement('div');box.id='dsh-et-toolbox-result';",
+        "        box.style.cssText='position:fixed;left:14px;right:14px;bottom:14px;max-height:215px;overflow-y:auto;z-index:2147483000;background:#f8fafc;border:1px solid #bfdbfe;border-radius:10px;padding:10px 12px;box-shadow:0 6px 20px rgba(15,23,42,0.14);color:#0f172a;font-size:12.5px;line-height:1.6;font-family:\"Microsoft YaHei\",sans-serif;';",
+        "        (document.body||document.documentElement).appendChild(box);",
+        "      }",
+        "      box.style.display='block';",
+        "      return box;",
+        "    }",
+        "    function renderTbPanel(state,text,modelName,meta,retryFn){",
+        "      var box=ensureTbPanel();box.innerHTML='';",
+        "      var hdr=document.createElement('div');hdr.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;font-size:11px;color:#475569;';",
+        "      var left=document.createElement('div');left.style.cssText='display:flex;align-items:center;gap:6px;flex-wrap:wrap;';",
+        "      var b=document.createElement('span');b.style.cssText='font-weight:600;color:'+(state==='err'?'#dc2626':'#1d4ed8')+';';",
+        "      b.textContent=state==='loading'?'本地模型正在分析表格数据…':(state==='err'?'本地模型调用失败':'本地模型 · '+(modelName||'local'));",
+        "      left.appendChild(b);",
+        "      if(meta&&meta.quickQa){var qTag=document.createElement('span');qTag.textContent='快速问答';qTag.style.cssText='padding:1px 6px;border-radius:4px;background:#e0e7ff;color:#4338ca;font-size:10px;';left.appendChild(qTag);}",
+        "      if(meta&&meta.deepThink){var dTag=document.createElement('span');dTag.textContent='深度思考';dTag.style.cssText='padding:1px 6px;border-radius:4px;background:#f3e8ff;color:#7e22ce;font-size:10px;';left.appendChild(dTag);}",
+        "      hdr.appendChild(left);",
+        "      var act=document.createElement('div');act.style.cssText='display:flex;gap:5px;flex-shrink:0;';",
+        "      if(state==='ok'){var cp=document.createElement('button');cp.type='button';cp.textContent='复制';cp.style.cssText='padding:1px 7px;border-radius:5px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:11px;cursor:pointer;';cp.onclick=function(){try{if(navigator.clipboard)navigator.clipboard.writeText(text);cp.textContent='已复制';setTimeout(function(){cp.textContent='复制'},1200);}catch(e){}};act.appendChild(cp);}",
+        "      var rb=document.createElement('button');rb.type='button';rb.textContent='重试';rb.style.cssText='padding:1px 7px;border-radius:5px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:11px;cursor:pointer;';rb.onclick=retryFn;act.appendChild(rb);",
+        "      var cl=document.createElement('button');cl.type='button';cl.textContent='收起';cl.style.cssText='padding:1px 7px;border-radius:5px;border:1px solid #cbd5e1;background:#fff;color:#64748b;font-size:11px;cursor:pointer;';cl.onclick=function(){box.style.display='none';};act.appendChild(cl);",
+        "      hdr.appendChild(act);box.appendChild(hdr);",
+        "      var bd=document.createElement('div');bd.style.cssText='white-space:pre-wrap;word-break:break-word;color:'+(state==='err'?'#b91c1c':'#1e293b')+';';bd.textContent=text;box.appendChild(bd);",
+        "    }",
+        "    function runTbLocalQuery(prompt){",
+        "      var q=String(prompt||'').trim();if(!q||tbBusy)return;",
+        "      var now=Date.now();if(q===tbLastPrompt&&now-tbLastAt<2500)return;",
+        "      tbBusy=true;tbLastPrompt=q;tbLastAt=now;",
+        "      var quickQa=isTbQuickQa();var deepThink=isTbDeepThink();",
+        "      var meta={quickQa:quickQa,deepThink:deepThink};",
+        "      renderTbPanel('loading','正在读取当前工作表并调用本地模型分析，请稍候…','',meta,function(){tbLastAt=0;runTbLocalQuery(q);});",
+        "      setTimeout(function(){",
+        "        var payload={stream:false,chat_sess_id:'et-tb-'+Date.now(),msg_body:{message:{role:'user',content:q,content_type:'text'}},biz_body:{function_code:quickQa?'DATA_ANALYSIS':'CHAT',switch_thinking:deepThink,billing_data:{intention_code:quickQa?'wps_et_assistant_dataanalysis':'wps_et_assistant_chat'}},history:tbHistory.slice(-8)};",
+        "        nativeFetch(gateway+'/api/v2/chat/completion',{method:'POST',headers:{'content-type':'application/json','x-client-component':'et'},credentials:'omit',body:JSON.stringify(payload)}).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j};});}).then(function(res){",
+        "          tbBusy=false;",
+        "          var d=res&&res.j&&res.j.data;",
+        "          var reply=String((d&&(d.content||d.text||(d.msg_body&&d.msg_body.message&&d.msg_body.message.content)))||'').trim();",
+        "          var model=String((d&&d.model)||'local-model');",
+        "          if(res.ok&&reply){tbHistory.push({role:'user',content:q});tbHistory.push({role:'assistant',content:reply.slice(0,1200)});if(tbHistory.length>10)tbHistory=tbHistory.slice(-10);renderTbPanel('ok',reply,model,meta,function(){tbLastAt=0;runTbLocalQuery(q);});}",
+        "          else{renderTbPanel('err',(res&&res.j&&res.j.msg)||'本地模型未返回内容',model,meta,function(){tbLastAt=0;runTbLocalQuery(q);});}",
+        "        }).catch(function(err){tbBusy=false;renderTbPanel('err','调用本地网关失败：'+String(err&&err.message||err),'',meta,function(){tbLastAt=0;runTbLocalQuery(q);});});",
+        "      },700);",
+        "    }",
+        "    document.addEventListener('keydown',function(ev){try{if(ev&&ev.key==='Enter'&&!ev.shiftKey&&!ev.isComposing){var q=readTbPrompt();if(q)runTbLocalQuery(q);}}catch(e){}},true);",
+        "    document.addEventListener('click',function(ev){try{var tgt=ev&&ev.target;if(!tgt||tgt.closest('#dsh-et-toolbox-result')||tgt.closest('#dsh-local-ai-settings-root'))return;var btn=tgt.closest?tgt.closest('button,[role=\"button\"],svg,span,div'):null;var q=readTbPrompt();if(q&&btn){var rect=btn.getBoundingClientRect?btn.getBoundingClientRect():null;if(rect&&rect.width<=48&&rect.height<=48&&rect.right>window.innerWidth-80){runTbLocalQuery(q);}}}catch(e){}},true);",
+        "  }",
         "}catch(e){try{document.documentElement.setAttribute('data-dsh-et-ent-shim','ERR:'+String(e&&e.message||e))}catch(x){}}",
         "})()"
     ].join("\n");
@@ -794,13 +860,16 @@
         "(function(){",
         "try{",
         "  if(!/^https:\\/\\/lingxi\\.wps\\.cn$/i.test(String(location.origin||'')))return;",
-        "  if(window.__DSH_LX_BRIDGE_V4__)return;",
+        "  if(window.__DSH_LX_BRIDGE_V5__)return;",
+        "  window.__DSH_LX_BRIDGE_V5__=1;",
         "  window.__DSH_LX_BRIDGE_V4__=1;",
         "  var GATEWAY='http://127.0.0.1:8788';",
         "  var pending=new Map();",
         "  var seq=0;",
         "  var bridgeFrame=null,bridgeReady=false,bridgeQueue=[];",
         "  var lastInput={text:'',at:0,src:''};",
+        "  var chatHistory=[];var historyPath=String(location.pathname||'');",
+        "  function syncHistoryPath(){var cur=String(location.pathname||'');if(cur!==historyPath){historyPath=cur;chatHistory=[];}}",
         "  var SKIP_TAGS={STYLE:1,SCRIPT:1,NOSCRIPT:1,SVG:1,TEMPLATE:1,LINK:1,META:1,IFRAME:1,HEAD:1,CANVAS:1,IMG:1};",
         "  function isGarbledText(s){",
         "    var t=String(s||'').trim();",
@@ -891,7 +960,7 @@
         "    if(!bridgeFrame){",
         "      bridgeFrame=document.createElement('iframe');",
         "      bridgeFrame.id='dsh-lx-bridge-frame';",
-        "      bridgeFrame.src=GATEWAY+'/api/ui/config?embed=1&v62=1';",
+        "      bridgeFrame.src=GATEWAY+'/api/ui/config?embed=1&v63=1';",
         "      bridgeFrame.style.cssText='position:fixed;bottom:0;right:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none;z-index:-1;';",
         "      bridgeFrame.addEventListener('load',function(){",
         "        bridgeReady=true;",
@@ -983,12 +1052,16 @@
         "    body.textContent=text;",
         "    box.appendChild(body);",
         "  }",
+        "  function isDeepThinkActive(){try{var els=document.querySelectorAll('button,[role=button],[class*=think],[class*=deep]');for(var i=0;i<els.length;i++){var t=getVisibleText(els[i]);if(!/深度思考/.test(t)||t.length>16)continue;var cls=String(els[i].className||'');if(els[i].getAttribute('aria-pressed')==='true'||/active|selected|checked|primary|on/i.test(cls))return true;}}catch(e){}return false;}",
         "  function dispatchLocal(box,prompt,promptSrc){",
+        "    syncHistoryPath();",
         "    var reqId='lx-'+Date.now()+'-'+(++seq);",
-        "    try{document.documentElement.setAttribute('data-dsh-lx-last-prompt',JSON.stringify({src:promptSrc||'',len:String(prompt||'').length,preview:String(prompt||'').slice(0,60)}));}catch(e){}",
+        "    var histSnap=chatHistory.slice(-10);",
+        "    var dt=isDeepThinkActive();",
+        "    try{document.documentElement.setAttribute('data-dsh-lx-last-prompt',JSON.stringify({src:promptSrc||'',len:String(prompt||'').length,hist:histSnap.length,deep:dt,preview:String(prompt||'').slice(0,60)}));}catch(e){}",
         "    renderCard(box,'loading','正在调用本地模型分析当前文档，请稍候…','',prompt,function(){dispatchLocal(box,prompt,promptSrc);});",
         "    pending.set(reqId,{box:box,prompt:prompt,promptSrc:promptSrc});",
-        "    postToBridge({type:'dsh-lingxi-local-chat',reqId:reqId,prompt:prompt,promptSrc:promptSrc||'',contextHint:location.pathname});",
+        "    postToBridge({type:'dsh-lingxi-local-chat',reqId:reqId,prompt:prompt,promptSrc:promptSrc||'',contextHint:location.pathname,history:histSnap,deepThink:dt});",
         "  }",
         "  window.addEventListener('message',function(ev){",
         "    if(!ev||ev.origin!==GATEWAY)return;",
@@ -1000,6 +1073,10 @@
         "      if(isGarbledText(d.reply)){",
         "        renderCard(item.box,'err','本地模型返回内容异常（疑似样式或标记片段），请点击「重试」重新生成。',d.model,item.prompt,function(){dispatchLocal(item.box,item.prompt,item.promptSrc);});",
         "      }else{",
+        "        syncHistoryPath();",
+        "        chatHistory.push({role:'user',content:String(item.prompt||'').slice(0,1500)});",
+        "        chatHistory.push({role:'assistant',content:String(d.reply||'').slice(0,1500)});",
+        "        if(chatHistory.length>12)chatHistory=chatHistory.slice(-12);",
         "        renderCard(item.box,'ok',d.reply,d.model,item.prompt,function(){dispatchLocal(item.box,item.prompt,item.promptSrc);});",
         "      }",
         "    }else{",
@@ -1015,9 +1092,9 @@
         "        if(el.children.length>3)continue;",
         "        var txt=getVisibleText(el);",
         "        if(txt.length<6||txt.length>60)continue;",
-        "        if(!/(?:服务异常.*请稍后重试|网络异常.*请稍后重试)/.test(txt))continue;",
+        "        if(!/(?:服务异常.*请稍后重试|网络异常.*请稍后重试|已停止内容生成|内容生成已停止|生成失败.*请稍后重试)/.test(txt))continue;",
         "        var hasChildMatch=false;",
-        "        for(var c=0;c<el.children.length;c++){if(/(?:服务异常.*请稍后重试|网络异常.*请稍后重试)/.test(getVisibleText(el.children[c]))){hasChildMatch=true;break;}}",
+        "        for(var c=0;c<el.children.length;c++){if(/(?:服务异常.*请稍后重试|网络异常.*请稍后重试|已停止内容生成|内容生成已停止|生成失败.*请稍后重试)/.test(getVisibleText(el.children[c]))){hasChildMatch=true;break;}}",
         "        if(hasChildMatch)continue;",
         "        el.dataset.dshLxHandled='1';",
         "        var found=findUserPrompt(el);",
@@ -1035,7 +1112,7 @@
         "  if(document.body)mo.observe(document.body,{childList:true,subtree:true,characterData:true});",
         "  ensureBridgeFrame();",
         "  setTimeout(scanErrors,300);",
-        "  document.documentElement.setAttribute('data-dsh-lx-bridge','4');",
+        "  document.documentElement.setAttribute('data-dsh-lx-bridge','6');",
         "}catch(e){try{document.documentElement.setAttribute('data-dsh-lx-bridge','err:'+String(e&&e.message||e).slice(0,60));}catch(x){}}",
         "})()"
     ].join("\n");
@@ -1085,7 +1162,8 @@
             var evalCount = v8HrefCounts.get(hrefKey) || 0;
             if (evalCount >= 15) { return { ok: !!ok, result: result, exception: out.add(8).readPointer() }; }
             v8HrefCounts.set(hrefKey, evalCount + 1);
-            if (pj && pj.settingsUi === 'mounted' && (pj.mainMarker || pj.wppShim || pj.pdfShim || pj.etEntShim)) {
+            var etShimReady = !!(pj && pj.etEntShim && String(pj.etEntShim).indexOf('"ver":2') >= 0);
+            if (pj && pj.settingsUi === 'mounted' && (pj.mainMarker || pj.wppShim || pj.pdfShim || etShimReady)) {
                 return { ok: !!ok, result: result, exception: out.add(8).readPointer() };
             }
             if (ok && mainWorldProbe && result.indexOf('/addons/kwebaihistorysession/entry.html') >= 0 && (result.indexOf('replaced182') < 0 || result.indexOf('\"diag\":true') >= 0)) {
@@ -1127,7 +1205,7 @@
                 } catch (e) { slog('pdf main-world shim skipped: ' + e.message); }
                 releaseCef(pdfRet);
             }
-            if (ok && SHIM_ENABLED && result && /\/addons\/(?:pool\/[^\/]+\/)?(?:ketaitoolbox(?:_[^\/]+)?\/(?:entry|index|popup|customDialog)\.html|ketaidataanalysis(?:_[^\/]+)?\/webview\/(?:entry|widget|dialog)\.html|ketaiconditionalformat(?:_[^\/]+)?\/webview\/entry\.html)/i.test(probeHref || result) && (!pj || !pj.etEntShim)) {
+            if (ok && SHIM_ENABLED && result && /\/addons\/(?:pool\/[^\/]+\/)?(?:ketaitoolbox(?:_[^\/]+)?\/(?:entry|index|popup|customDialog)\.html|ketaidataanalysis(?:_[^\/]+)?\/webview\/(?:entry|widget|dialog)\.html|ketaiconditionalformat(?:_[^\/]+)?\/webview\/entry\.html)/i.test(probeHref || result) && (!pj || !pj.etEntShim || String(pj.etEntShim).indexOf('"ver":2') < 0)) {
                 var etRet = NULL;
                 try {
                     var etDomCode = "(function(){try{var s=document.createElement('script');s.textContent=" + JSON.stringify(etEntShim) + ";(document.head||document.documentElement).appendChild(s);s.remove();return 'et-shim-ok'}catch(e){return 'et-shim-err:'+String(e&&e.message)}})()";
@@ -1142,12 +1220,12 @@
             if (ok && SHIM_ENABLED && result) {
                 var parsedProbe = null;
                 try { parsedProbe = JSON.parse(result); } catch (e) {}
-                if (parsedProbe && /^https:\/\/lingxi\.wps\.cn(?:\/|$)/i.test(String(parsedProbe.href || '')) && parsedProbe.lxBridge !== '4') {
+                if (parsedProbe && /^https:\/\/lingxi\.wps\.cn(?:\/|$)/i.test(String(parsedProbe.href || '')) && parsedProbe.lxBridge !== '6') {
                     var lxRet = NULL;
                     try {
                         var lxOut = Memory.alloc(16);
                         lxOut.writePointer(NULL); lxOut.add(8).writePointer(NULL);
-                        var lxOk = evalFn(ctx, makeCefString(lingxiLocalBridge), makeCefString('dsh-stage62-lx-bridge.js'), 1, lxOut, lxOut.add(8));
+                        var lxOk = evalFn(ctx, makeCefString(lingxiLocalBridge), makeCefString('dsh-stage63-lx-bridge.js'), 1, lxOut, lxOut.add(8));
                         lxRet = lxOut.readPointer();
                         slog('lingxi local bridge eval ok=' + lxOk + ' href=' + parsedProbe.href);
                     } catch (e) { slog('lingxi local bridge skipped: ' + e.message); }
