@@ -3,6 +3,13 @@
 > 版本号与 GitHub Releases / `release/v*/MANIFEST.md` 一一对应；每版冻结快照见主工作区 `release/` 目录。
 > 详细阶段验收：`hook/stageNN_acceptance.md`；设计演进：`docs/WPS_AI模型接管_方案A_完整文档.md` §7.9–§7.13。
 
+## [未发布] — stage65 发布推送（2026-12-27）
+
+- **发布推送**：`origin/main` `4a0fe35..701470a`（stage57…stage65 共 10 个提交，普通 fast-forward push，无强推、无历史改写）；推送后远端 head `701470a7fcf6a880fecadccd70d62d9eafcfa22e`，api.github.com `pushed_at=2026-12-27T09:17:34Z`（+08:00 17:17:34），`git ls-remote origin main` 与之一致。本节记录提交将使远端 main 再前进一个 docs 提交，属正常。
+- **通道说明**：直连推送遇凭据交互阻塞（`Cannot prompt`）改用 GIT_ASKPASS 注入 PAT（凭据仅经进程环境变量 GH_TOKEN，未打印、未落盘）；直连 github.com:443 瞬断后经本机代理 `127.0.0.1:6566` 推送成功。
+- **远端复验**（api.github.com 远端树 `recursive=1`，120 blob）：acceptance 报告 / config.json / 日志 / 备份 / 个人路径扫描 **0 命中**；`README.md`、`gateway/server.mjs`、`hook/stage31_network.js`、`gateway/stage57_lingxi_pdf_selftest.mjs` 远端 blob sha 与本地 HEAD 一致（MATCH ×4）。
+- **私有仓**（github.com/lismc33/wps-local-ai-full）同步推送 15 个提交至 `0849c6ab3c3f25281d9234c9d62e97324dd5f855`（`60f111f8..0849c6ab`），推送与复验详情见私有仓 `hook/push_record_stage65.md`。
+
 ## [未发布] — stage65（2026-12-27）
 
 ### 补测 / 复测
