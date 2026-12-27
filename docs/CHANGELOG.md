@@ -3,6 +3,24 @@
 > 版本号与 GitHub Releases / `release/v*/MANIFEST.md` 一一对应；每版冻结快照见主工作区 `release/` 目录。
 > 详细阶段验收：`hook/stageNN_acceptance.md`；设计演进：`docs/WPS_AI模型接管_方案A_完整文档.md` §7.9–§7.13。
 
+## [未发布] — stage64（2026-12-27）
+
+### 修复 / 新增
+- **打通 Word / PDF「AI 文档脑图」、PPT「演讲备注」与 Excel 表格工具链（6 项实机 PASS + 2 项如实 PARTIAL，矩阵 FAIL 归零）**：
+  - **Word / PDF「AI 文档脑图」（`W-15`、`F-10`）**：
+    - `gateway/server.mjs` 新增 `POST /api/mindmap/generate`，支持 inline `docText`（过滤 `{"content":"[]","result":true}` 空噪声）、本地 `.docx`/`.txt`/`.md`（复用 `gateway/pdf-bridge.mjs` 导出的 `extractTextFromUploadedPayload`）与本地 `.pdf`（经 PyMuPDF 提取文本）以及最近上传文档缓存，通过 `callModelLogged` 生成结构化 JSON 树 + Markdown 脑图；
+    - `hook/stage31_network.js` 升级 `mindmapLocalShim` 至 v2（直接 `evalFn` 执行绕过 CSP，拦截「立即生成 / 重新生成 / 刷新重试」并自动传递当前活动文档路径，在面板内渲染多级 SVG 思维导图）。
+  - **PPT「演讲备注」（`P-03`）**：
+    - `gateway/server.mjs` 在 `apiWpsCompose` / `buildComposeMessages` 中补齐 `/office/v5/ai/aigc/completions/compose/wps-wpp/generate_speech`（`ppt_note_type` / `wpp_ppt_single_note*`），按前端协议输出 `<output>...</output>` 包裹与两阶段 SSE（`generating` + `done`）；
+    - `gateway/entitlement-stub.mjs` 新增 `/download/beautify/v2/delay/*` 放行桩，配合 `hook/stage31_network.js` `wppMainShim` v7，打通生成讲稿与「插入到备注」真实写回幻灯片底部备注区。
+  - **Excel「AI 函数 / 中英互译 / AI 填充 / AI 分列 / 批量生成」（`E-07`、`E-08`、`E-10`、`E-09`、`E-06`）**：
+    - `gateway/server.mjs` 补齐 `=WPSAI(...)` / `=WPSAI.TRANSLATE(...)`（`wpsai_functioncode_*` / `wps_et_aifunction_*`）的围栏 JSON `{"0":"..."}` 与 `AESGCM` 外壳封装，并对翻译结果做单行清洗；`apiHistory` 支持 `POST /office/v5/ai/sessions/:sid/close`；
+    - `gateway/et-bridge.mjs` 修复 `/api/v2/chatet/data_structured` 返回带 `header_start_point` / `data_start_point` 的 gzip+base64 数组；`/api/v2/chat/completion` 补齐 `et_ai_intelligent_fill` / `wps_et_ai_fill` 返回 `biz_body.biz_info.fill_res.fill_val`；新增 `POST /api/et/batch-generate` 与 `/office/v5/ai/sheetpilot/column_splitting/{detect,extract}`；
+    - `gateway/entitlement-stub.mjs` 对 `AESGCM` 及 `/office/v5/ai/ingress/privilege/*` 返回 `{ code:0, result:"ok", msg:"", data: encData }` 单行 JSON 外壳（同时保持 `/privilege_auth/v2/*` 整包 `AESCBC` 兼容 stage42），消除 AI 填充点「保留」时的「权益扣减失败」弹窗。
+  - **自测与实机验收**：
+    - 新增隔离自测 `gateway/stage64_tools_selftest.mjs`（7/7 PASS），纳入 `npm run check`；
+    - 真实 WPS 实机复测 `W-15`、`F-10`、`P-03`、`E-07`、`E-08`、`E-10` 全部 PASS（均含截图 + `gateway_model_calls.jsonl` `ok:true` + 出图/写回复核）；`E-09`（加密接口 200 OK 且模型 `ok:true`，闭源 `etmain.dll` 预览控件未渲染）与 `E-06`（浮窗走本地网关卡片，原生 `etagent` 多格直写未开放）如实标为 PARTIAL 并给出替代能力。
+
 ## [未发布] — stage63（2026-12-26）
 
 ### 修复 / 新增

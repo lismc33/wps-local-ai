@@ -63,6 +63,7 @@ export function isEntitlementPath(pathname) {
     pathname.startsWith("/vas_user_credit/") ||
     pathname.startsWith("/vas_user_trial/") ||
     pathname.startsWith("/office/v5/ai/ingress/privilege/") ||
+    pathname.startsWith("/download/beautify/v2/delay/") ||
     pathname === "/office/v5/ai/ext/config/function_list" ||
     pathname === "/office/v5/ai/user_profile/preference_settings/list" ||
     pathname.startsWith("/office/v5/ai/user_profile/preference_settings/")
@@ -157,12 +158,21 @@ function buildProofreadPrivilegeEnvelope(intentionCode) {
 
 /** ingress/privilege/*：与 stage38 et-bridge.mjs 完全一致的字段（不破坏 stage38 自测）。 */
 function buildIngressPrivilegeData() {
+  const flowId = `dsh-flow-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   return {
     reason_code: 1001,
     can_continue: true,
+    can_use: true,
     has_privilege: true,
     is_agree: true,
-    success: true
+    success: true,
+    deduct_result: true,
+    flow_id: flowId,
+    remain_value: 999,
+    remain_times: 999,
+    preview_times: 999,
+    total_value: 999,
+    used_value: 0
   };
 }
 
@@ -211,6 +221,25 @@ export async function handleEntitlement(req, res, pathname, deps) {
     /* stage43：与 server.mjs apiWpsCompose / apiHistory 的加密回包一致——整包 JSON.stringify(payload)
      * 加密后直接 res.end(enc)，不再出现 {...payload, data:<enc>} 包装。 */
     const finish = (payload, status = 200) => {
+      if (encCtx && (encCtx.algorithm === "AESGCM" || pathname.startsWith("/office/v5/ai/ingress/privilege/"))) {
+        // stage64: 原生 kaichatclient.DLL (AESGCM) 与 ketaitoolbox (/office/v5/ai/ingress/privilege/*)
+        // 期望单行 JSON 外壳 + 加密的 data 字段（与 apiHistory / et-bridge 一致）；/privilege_auth/v2/* 保持整包 AESCBC 兼容 stage42
+        const inner = JSON.stringify(payload?.data ?? {});
+        const encData = deps.encryptResponse(inner, encCtx);
+        if (encData) {
+          const out = JSON.stringify({
+            code: payload?.code ?? 0,
+            result: payload?.result || "ok",
+            msg: payload?.msg ?? "",
+            data: encData
+          });
+          res.writeHead(status, {
+            "content-type": "application/json; charset=utf-8",
+            "access-control-allow-origin": "*"
+          });
+          return res.end(out);
+        }
+      }
       if (encCtx) {
         const text = JSON.stringify(payload, null, 2);
         const enc = deps.encryptResponse(text, encCtx);
@@ -302,6 +331,17 @@ export async function handleEntitlement(req, res, pathname, deps) {
     }
 
     /* 3) /office/v5/ai/ingress/privilege/* —— 字段与 et-bridge 一致 */
+    if (pathname.startsWith("/download/beautify/v2/delay/")) {
+      const flowId = `dsh-flow-${Date.now()}`;
+      if (typeof deps.log === "function") deps.log(`delay_deduction ${pathname} -> ok (flow_id=${flowId})`);
+      return finish({
+        code: 0,
+        result: "ok",
+        msg: "",
+        data: { flow_id: flowId, can_continue: true, has_privilege: true, success: true }
+      });
+    }
+
     if (pathname.startsWith("/office/v5/ai/ingress/privilege/")) {
       return finish({ code: 0, result: "success", msg: "", data: buildIngressPrivilegeData() });
     }

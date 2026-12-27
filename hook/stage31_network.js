@@ -112,12 +112,12 @@
         "(function(){",
         "try{",
         "  if(!/^\\/addons\\/kwppcopilot\\/generateppt\\/entry\\/(?:index|popup)\\.html$/i.test(location.pathname))return;",
-        "  if(window.__DSH_WPP_SHIM_V6__)return;",
-        "  window.__DSH_WPP_SHIM_V6__=1;",
+        "  if(window.__DSH_WPP_SHIM_V7__)return;",
+        "  window.__DSH_WPP_SHIM_V7__=1;",
         "  var gateway='http://127.0.0.1:8788';",
-        "  var official={'api.wps.cn':1,'copilot-api.wps.cn':1,'copilot-api-b.wps.cn':1,'copilot-api.kdocs.cn':1,'personal-aibus.wps.cn':1,'personal-ai-bus.wps.cn':1,'personal-ai-bus.kdocs.cn':1};",
-        "  function allowed(path){return path.indexOf('/office/v5/ai/generator/slides/')===0||path.indexOf('/office/v5/ai/slides/')===0||path.indexOf('/office/v5/ai/wpp/proof/')===0||path==='/office/v5/ai/aigc/completions/compose'||path==='/office/v5/commons/security/encryption/info'||path==='/ai_entry/v3/encrypted/info'}",
-        "  var marker={page:location.pathname,ver:6,fetch:false,xhr:false,wpsReqId:null,wpsEncId:null,loadReqId:null,wpsReq:false,wpsEnc:false,wpsEncCancel:false,loadReq:false};",
+        "  var official={'api.wps.cn':1,'copilot-api.wps.cn':1,'copilot-api-b.wps.cn':1,'copilot-api.kdocs.cn':1,'personal-aibus.wps.cn':1,'personal-ai-bus.wps.cn':1,'personal-ai-bus.kdocs.cn':1,'docer-api.wps.cn':1,'docer-api.kdocs.cn':1,'vas.wps.cn':1,'kvas-api.wps.cn':1,'ippt.wps.cn':1};",
+        "  function allowed(path){return path.indexOf('/office/v5/ai/generator/slides/')===0||path.indexOf('/office/v5/ai/slides/')===0||path.indexOf('/office/v5/ai/wpp/proof/')===0||path.indexOf('/office/v5/ai/sessions/')===0||path.indexOf('/office/v5/ai/aigc/completions/compose')===0||path.indexOf('/privilege_auth/')===0||path.indexOf('/office/v5/ai/ingress/privilege/')===0||path.indexOf('/download/beautify/v2/delay/')===0||path==='/office/v5/commons/security/encryption/info'||path==='/ai_entry/v3/encrypted/info'}",
+        "  var marker={page:location.pathname,ver:7,fetch:false,xhr:false,wpsReqId:null,wpsEncId:null,loadReqId:null,wpsReq:false,wpsEnc:false,wpsEncCancel:false,loadReq:false};",
         "  function saveMarker(){try{document.documentElement.setAttribute('data-dsh-wpp-shim',JSON.stringify(marker))}catch(x){}}",
         "  var seenUrls=[];",
         "  function noteSeen(tag,raw){try{var u=new URL(String(raw||''),location.href);var s=tag+':'+u.host+u.pathname;seenUrls.push(s);if(seenUrls.length>6)seenUrls.shift();document.documentElement.setAttribute('data-dsh-wpp-last',seenUrls.join(' | '))}catch(x){}}",
@@ -1116,6 +1116,149 @@
         "}catch(e){try{document.documentElement.setAttribute('data-dsh-lx-bridge','err:'+String(e&&e.message||e).slice(0,60));}catch(x){}}",
         "})()"
     ].join("\n");
+    var mindmapLocalShim = [
+        "(function(){",
+        "try{",
+        "  if(!/\\/addons\\/(?:pool\\/[^\\/]+\\/)?kwebaimindmapguide(?:_[^\\/]+)?\\/entry\\.html$/i.test(String(location.pathname||'')))return;",
+        "  if(window.__DSH_MINDMAP_SHIM_V2__)return;",
+        "  window.__DSH_MINDMAP_SHIM_V2__=1;",
+        "  var GATEWAY='http://127.0.0.1:8788';",
+        "  var lastData=null;var viewMode='svg';var zoom=1;var busy=false;var autoTriggered=false;",
+        "  function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;');}",
+        "  function detectApp(){",
+        "    try{var info=window.Extention&&window.Extention.AppFrameWork&&window.Extention.AppFrameWork.Application&&window.Extention.AppFrameWork.Application.appStartInfo?window.Extention.AppFrameWork.Application.appStartInfo():null;var s=JSON.stringify(info||'').toLowerCase();if(s.indexOf('pdf')>=0)return 'pdf';if(s.indexOf('wps')>=0)return 'wps';}catch(e){}",
+        "    try{var t=String(document.body&&document.body.innerText||'');if(t.indexOf('书签生成')>=0)return 'pdf';}catch(e){}",
+        "    return 'wps';",
+        "  }",
+        "  function readDocContext(){",
+        "    var title='';var text='';var docPath='';",
+        "    try{var app=window.Application;if(app&&app.ActiveDocument){title=String(app.ActiveDocument.Name||'');docPath=String(app.ActiveDocument.FullName||'');if(app.ActiveDocument.Content&&typeof app.ActiveDocument.Content.Text==='string')text=app.ActiveDocument.Content.Text;}}catch(e){}",
+        "    if(!text){try{var ext=window.Extention&&window.Extention.VasDoc&&window.Extention.VasDoc.PluginPaneDocument;if(ext&&typeof ext.getDocumentText==='function'){var r=ext.getDocumentText();if(typeof r==='string')text=r;else if(r&&r.result)text=String(r.result);}}catch(e){}}",
+        "    if(!docPath){try{var extp=window.Extention&&window.Extention.VasDoc&&window.Extention.VasDoc.PluginPaneDocument;if(extp&&typeof extp.getDocumentPath==='function'){var rp=extp.getDocumentPath();if(typeof rp==='string')docPath=rp;else if(rp&&rp.result)docPath=String(rp.result);}}catch(e){}}",
+        "    if(!text){try{var ext2=window.Extention&&window.Extention.VasDoc&&window.Extention.VasDoc.PluginPaneDocument;if(ext2&&typeof ext2.extractTableOfContents==='function'){var toc=ext2.extractTableOfContents();if(toc&&typeof toc==='string')text=toc;else if(toc&&toc.result)text=JSON.stringify(toc.result);}}catch(e){}}",
+        "    return {title:title.slice(0,120),docPath:docPath.slice(0,500),text:String(text||'').trim().slice(0,10000)};",
+        "  }",
+        "  function readOptions(){",
+        "    var txt=String(document.body&&document.body.innerText||'');",
+        "    var depth=/精简/.test(txt)&&!/深入/.test(txt)?'精简':'深入';",
+        "    var language=/英文/.test(txt)&&!/中文/.test(txt)?'英文':'中文';",
+        "    var scope='全文生成';",
+        "    try{var checked=document.querySelector('input[type=radio]:checked');if(checked&&checked.parentElement)scope=String(checked.parentElement.innerText||scope).trim();}catch(e){}",
+        "    return {depth:depth,language:language,scope:scope};",
+        "  }",
+        "  function ensureHost(){",
+        "    var host=document.getElementById('dsh-mindmap-host');",
+        "    if(host)return host;",
+        "    host=document.createElement('div');",
+        "    host.id='dsh-mindmap-host';",
+        "    host.style.cssText='position:fixed;left:12px;right:12px;top:56px;bottom:16px;z-index:9999;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;display:flex;flex-direction:column;box-shadow:0 6px 24px rgba(15,23,42,.10);font-family:system-ui,-apple-system,Segoe UI,Microsoft YaHei,sans-serif;overflow:hidden;';",
+        "    document.body.appendChild(host);",
+        "    return host;",
+        "  }",
+        "  function layoutTree(root){",
+        "    var nodes=[];var edges=[];var yCursor=30;var rowH=44;var colW=220;",
+        "    function walk(node,depth){",
+        "      var kids=Array.isArray(node.children)?node.children:[];",
+        "      var x=24+depth*colW;",
+        "      var y=yCursor;",
+        "      var item={title:String(node.title||''),depth:depth,x:x,y:0,w:Math.min(196,Math.max(84,String(node.title||'').length*13+24)),h:30};",
+        "      if(!kids.length){item.y=yCursor;yCursor+=rowH;nodes.push(item);return item;}",
+        "      var childItems=[];",
+        "      for(var i=0;i<kids.length;i++)childItems.push(walk(kids[i],depth+1));",
+        "      item.y=(childItems[0].y+childItems[childItems.length-1].y)/2;",
+        "      nodes.push(item);",
+        "      for(var j=0;j<childItems.length;j++)edges.push({from:item,to:childItems[j]});",
+        "      return item;",
+        "    }",
+        "    walk(root,0);",
+        "    var maxX=0,maxY=0;",
+        "    for(var k=0;k<nodes.length;k++){if(nodes[k].x+nodes[k].w>maxX)maxX=nodes[k].x+nodes[k].w;if(nodes[k].y+nodes[k].h>maxY)maxY=nodes[k].y+nodes[k].h;}",
+        "    return {nodes:nodes,edges:edges,width:Math.max(520,maxX+40),height:Math.max(300,maxY+40)};",
+        "  }",
+        "  function buildSvg(tree){",
+        "    var g=layoutTree(tree);",
+        "    var fills=['#4f46e5','#eef2ff','#ecfeff','#f0fdf4','#fefce8'];",
+        "    var strokes=['#4338ca','#818cf8','#22d3ee','#4ade80','#facc15'];",
+        "    var texts=['#ffffff','#1e1b4b','#164e63','#14532d','#713f12'];",
+        "    var parts=['<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"'+Math.round(g.width*zoom)+'\" height=\"'+Math.round(g.height*zoom)+'\" viewBox=\"0 0 '+g.width+' '+g.height+'\">'];",
+        "    for(var i=0;i<g.edges.length;i++){",
+        "      var e=g.edges[i];var x1=e.from.x+e.from.w;var y1=e.from.y+e.from.h/2;var x2=e.to.x;var y2=e.to.y+e.to.h/2;var mx=(x1+x2)/2;",
+        "      parts.push('<path d=\"M'+x1+','+y1+' C'+mx+','+y1+' '+mx+','+y2+' '+x2+','+y2+'\" fill=\"none\" stroke=\"#94a3b8\" stroke-width=\"1.6\"/>');",
+        "    }",
+        "    for(var j=0;j<g.nodes.length;j++){",
+        "      var n=g.nodes[j];var lv=Math.min(n.depth,4);",
+        "      var label=n.title.length>15?n.title.slice(0,14)+'…':n.title;",
+        "      parts.push('<g><rect x=\"'+n.x+'\" y=\"'+n.y+'\" width=\"'+n.w+'\" height=\"'+n.h+'\" rx=\"7\" fill=\"'+fills[lv]+'\" stroke=\"'+strokes[lv]+'\" stroke-width=\"1.2\"/><title>'+esc(n.title)+'</title><text x=\"'+(n.x+10)+'\" y=\"'+(n.y+20)+'\" font-size=\"12\" font-weight=\"'+(lv===0?'600':'400')+'\" fill=\"'+texts[lv]+'\">'+esc(label)+'</text></g>');",
+        "    }",
+        "    parts.push('</svg>');",
+        "    return parts.join('');",
+        "  }",
+        "  function render(state,msg){",
+        "    var host=ensureHost();",
+        "    host.innerHTML='';",
+        "    var bar=document.createElement('div');",
+        "    bar.style.cssText='display:flex;align-items:center;gap:6px;padding:8px 12px;background:#ffffff;border-bottom:1px solid #e2e8f0;font-size:12px;color:#334155;flex-shrink:0;';",
+        "    var titleEl=document.createElement('span');",
+        "    titleEl.style.cssText='font-weight:600;color:#4f46e5;margin-right:auto;';",
+        "    titleEl.textContent=state==='loading'?'AI 文档脑图（本地生成中…）':(state==='ok'?'AI 文档脑图 · 本地模型（'+(lastData&&lastData.nodeCount||0)+' 节点）':'AI 文档脑图（本地）');",
+        "    bar.appendChild(titleEl);",
+        "    function mkBtn(txt,fn){var b=document.createElement('button');b.type='button';b.textContent=txt;b.style.cssText='border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:5px;padding:2px 8px;font-size:12px;cursor:pointer;';b.onclick=fn;return b;}",
+        "    if(state==='ok'&&lastData){",
+        "      bar.appendChild(mkBtn(viewMode==='svg'?'大纲视图':'脑图视图',function(){viewMode=viewMode==='svg'?'md':'svg';render('ok');}));",
+        "      if(viewMode==='svg'){",
+        "        bar.appendChild(mkBtn('+',function(){zoom=Math.min(1.8,zoom+0.15);render('ok');}));",
+        "        bar.appendChild(mkBtn('-',function(){zoom=Math.max(0.55,zoom-0.15);render('ok');}));",
+        "      }",
+        "      bar.appendChild(mkBtn('复制大纲',function(){try{navigator.clipboard.writeText(lastData.markdown||'');titleEl.textContent='已复制 Markdown 大纲';}catch(e){}}));",
+        "      bar.appendChild(mkBtn('重新生成',function(){runGenerate();}));",
+        "    }",
+        "    bar.appendChild(mkBtn('关闭',function(){host.remove();}));",
+        "    host.appendChild(bar);",
+        "    var body=document.createElement('div');",
+        "    body.style.cssText='flex:1;overflow:auto;padding:12px;';",
+        "    if(state==='loading'){",
+        "      body.innerHTML='<div style=\"padding:40px 16px;text-align:center;color:#475569;font-size:13px;\">正在调用本地模型解析当前文档并生成结构化脑图，请稍候…</div>';",
+        "    }else if(state==='err'){",
+        "      body.innerHTML='<div style=\"padding:24px 16px;color:#b91c1c;font-size:13px;\">'+esc(msg||'生成失败')+'</div>';",
+        "    }else if(lastData){",
+        "      if(viewMode==='svg'){body.innerHTML=buildSvg(lastData.tree);}",
+        "      else{var pre=document.createElement('pre');pre.style.cssText='margin:0;white-space:pre-wrap;font-size:13px;line-height:1.7;color:#0f172a;font-family:inherit;';pre.textContent=lastData.markdown||'';body.appendChild(pre);}",
+        "    }",
+        "    host.appendChild(body);",
+        "  }",
+        "  function runGenerate(){",
+        "    if(busy)return;",
+        "    busy=true;",
+        "    render('loading');",
+        "    var ctx=readDocContext();var opts=readOptions();var appName=detectApp();",
+        "    try{document.documentElement.setAttribute('data-dsh-mindmap-state','loading:'+appName+':'+ctx.text.length);}catch(e){}",
+        "    fetch(GATEWAY+'/api/mindmap/generate',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'omit',body:JSON.stringify({docText:ctx.text,docPath:ctx.docPath,title:ctx.title,appName:appName,depth:opts.depth,language:opts.language,scope:opts.scope})})",
+        "      .then(function(r){return r.json();})",
+        "      .then(function(j){busy=false;if(j&&j.ok&&j.tree){lastData=j;try{document.documentElement.setAttribute('data-dsh-mindmap-state','ok:'+j.nodeCount+':'+j.appName);}catch(e){}render('ok');}else{try{document.documentElement.setAttribute('data-dsh-mindmap-state','err');}catch(e){}render('err',(j&&j.error)||'本地模型未返回有效脑图结构');}})",
+        "      .catch(function(err){busy=false;try{document.documentElement.setAttribute('data-dsh-mindmap-state','err');}catch(e){}render('err','请求本地网关失败：'+String(err&&err.message||err));});",
+        "  }",
+        "  document.addEventListener('click',function(ev){",
+        "    try{",
+        "      var t=ev.target;if(!t||t.closest('#dsh-mindmap-host'))return;",
+        "      var btn=t.closest('button,[role=button],.kd-button,.el-button')||t;",
+        "      var txt=String(btn.innerText||btn.textContent||'').replace(/\\s+/g,'').trim();",
+        "      if(txt==='立即生成'||txt==='重新生成'||txt==='刷新重试'||txt==='生成'){ev.preventDefault();ev.stopPropagation();if(ev.stopImmediatePropagation)ev.stopImmediatePropagation();runGenerate();}",
+        "    }catch(e){}",
+        "  },true);",
+        "  function checkAutoTrigger(){",
+        "    if(autoTriggered||busy||lastData)return;",
+        "    try{",
+        "      var t=String(document.body&&document.body.innerText||'');",
+        "      if(/内容生成失败|刷新重试|加载失败|网络异常/.test(t)){autoTriggered=true;runGenerate();}",
+        "    }catch(e){}",
+        "  }",
+        "  try{var mo=new MutationObserver(function(){checkAutoTrigger();});if(document.body)mo.observe(document.body,{childList:true,subtree:true,characterData:true});}catch(e){}",
+        "  setTimeout(checkAutoTrigger,500);",
+        "  setTimeout(checkAutoTrigger,1800);",
+        "  document.documentElement.setAttribute('data-dsh-mindmap-shim','2');",
+        "}catch(e){try{document.documentElement.setAttribute('data-dsh-mindmap-shim','err:'+String(e&&e.message||e).slice(0,50));}catch(x){}}",
+        "})()"
+    ].join("\n");
     function makeCefString(s) {
         var text = String(s);
         var mem = Memory.alloc(24 + (text.length + 1) * 2);
@@ -1163,7 +1306,8 @@
             if (evalCount >= 15) { return { ok: !!ok, result: result, exception: out.add(8).readPointer() }; }
             v8HrefCounts.set(hrefKey, evalCount + 1);
             var etShimReady = !!(pj && pj.etEntShim && String(pj.etEntShim).indexOf('"ver":2') >= 0);
-            if (pj && pj.settingsUi === 'mounted' && (pj.mainMarker || pj.wppShim || pj.pdfShim || etShimReady)) {
+            var wppShimReady = !!(pj && pj.wppShim && String(pj.wppShim).indexOf('"ver":7') >= 0);
+            if (pj && pj.settingsUi === 'mounted' && (pj.mainMarker || wppShimReady || pj.pdfShim || etShimReady)) {
                 return { ok: !!ok, result: result, exception: out.add(8).readPointer() };
             }
             if (ok && mainWorldProbe && result.indexOf('/addons/kwebaihistorysession/entry.html') >= 0 && (result.indexOf('replaced182') < 0 || result.indexOf('\"diag\":true') >= 0)) {
@@ -1181,7 +1325,7 @@
                 } catch (e) { slog('main-world probe skipped: ' + e.message); }
                 releaseCef(mainRet);
             }
-            if (ok && SHIM_ENABLED && result && (result.indexOf('/addons/kwppcopilot/generateppt/entry/index.html') >= 0 || result.indexOf('/addons/kwppcopilot/generateppt/entry/popup.html') >= 0) && (result.indexOf('\"wppShim\":null') >= 0 || result.indexOf('loadReqId') < 0)) {
+            if (ok && SHIM_ENABLED && result && (result.indexOf('/addons/kwppcopilot/generateppt/entry/index.html') >= 0 || result.indexOf('/addons/kwppcopilot/generateppt/entry/popup.html') >= 0) && (result.indexOf('\"wppShim\":null') >= 0 || result.indexOf('loadReqId') < 0 || result.indexOf('\\"ver\\":7') < 0)) {
                 var wppRet = NULL;
                 try {
                     var wppDomCode = "(function(){try{var s=document.createElement('script');s.textContent=" + JSON.stringify(wppMainShim) + ";(document.head||document.documentElement).appendChild(s);s.remove();return 'wpp-shim-ok'}catch(e){return 'wpp-shim-err:'+String(e&&e.message)}})()";
@@ -1216,6 +1360,17 @@
                     slog('et-ent shim eval ok=' + etOk);
                 } catch (e) { slog('et-ent shim skipped: ' + e.message); }
                 releaseCef(etRet);
+            }
+            if (ok && SHIM_ENABLED && result && /\/addons\/(?:pool\/[^\/]+\/)?kwebaimindmapguide(?:_[^\/]+)?\/entry\.html/i.test(probeHref || result) && (!pj || pj.mindmapShim !== '2')) {
+                var mmRet = NULL;
+                try {
+                    var mmOut = Memory.alloc(16);
+                    mmOut.writePointer(NULL); mmOut.add(8).writePointer(NULL);
+                    var mmOk = evalFn(ctx, makeCefString(mindmapLocalShim), makeCefString('dsh-stage64-mindmap-shim.js'), 1, mmOut, mmOut.add(8));
+                    mmRet = mmOut.readPointer();
+                    slog('mindmap local shim eval ok=' + mmOk + ' href=' + probeHref);
+                } catch (e) { slog('mindmap local shim skipped: ' + e.message); }
+                releaseCef(mmRet);
             }
             if (ok && SHIM_ENABLED && result) {
                 var parsedProbe = null;
@@ -1265,7 +1420,7 @@
                 v8Busy = true;
                 v8LastEval = nowMs;
                 try {
-                    var code = "(function(){try{var n=window.Extention&&window.Extention.Network;return JSON.stringify({href:location.origin+location.pathname,network:typeof n,httpRequest:typeof(n&&n.httpRequest),mainMarker:document.documentElement.getAttribute('data-dsh-stage31-main'),wppShim:document.documentElement.getAttribute('data-dsh-wpp-shim'),wppLast:document.documentElement.getAttribute('data-dsh-wpp-last'),pdfShim:document.documentElement.getAttribute('data-dsh-pdf-shim'),pdfLast:document.documentElement.getAttribute('data-dsh-pdf-last'),pdfPriv:document.documentElement.getAttribute('data-dsh-pdf-priv'),etEntShim:document.documentElement.getAttribute('data-dsh-et-ent-shim'),settingsUi:document.documentElement.getAttribute('data-dsh-settings-ui'),settingsV:document.documentElement.getAttribute('data-dsh-settings-v'),lxBridge:document.documentElement.getAttribute('data-dsh-lx-bridge'),last:document.documentElement.getAttribute('data-dsh-stage31-last'),request:document.documentElement.getAttribute('data-dsh-stage31-request'),diag:!!document.getElementById('dsh-stage31-diag')})}catch(e){return JSON.stringify({error:String(e&&e.message)})}})()";
+                    var code = "(function(){try{var n=window.Extention&&window.Extention.Network;return JSON.stringify({href:location.origin+location.pathname,network:typeof n,httpRequest:typeof(n&&n.httpRequest),mainMarker:document.documentElement.getAttribute('data-dsh-stage31-main'),wppShim:document.documentElement.getAttribute('data-dsh-wpp-shim'),wppLast:document.documentElement.getAttribute('data-dsh-wpp-last'),pdfShim:document.documentElement.getAttribute('data-dsh-pdf-shim'),pdfLast:document.documentElement.getAttribute('data-dsh-pdf-last'),pdfPriv:document.documentElement.getAttribute('data-dsh-pdf-priv'),etEntShim:document.documentElement.getAttribute('data-dsh-et-ent-shim'),mindmapShim:document.documentElement.getAttribute('data-dsh-mindmap-shim'),settingsUi:document.documentElement.getAttribute('data-dsh-settings-ui'),settingsV:document.documentElement.getAttribute('data-dsh-settings-v'),lxBridge:document.documentElement.getAttribute('data-dsh-lx-bridge'),last:document.documentElement.getAttribute('data-dsh-stage31-last'),request:document.documentElement.getAttribute('data-dsh-stage31-request'),diag:!!document.getElementById('dsh-stage31-diag')})}catch(e){return JSON.stringify({error:String(e&&e.message)})}})()";
                     var mainProbe = SHIM_ENABLED ? mainShim : null;
                     var r = evalCurrent(code, mainProbe);
                     if (r.result && r.result !== lastV8Result) { lastV8Result = r.result; slog('V8 probe ' + clean(r.result)); }

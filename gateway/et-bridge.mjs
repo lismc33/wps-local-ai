@@ -6,7 +6,7 @@
 //   - /office/v5/ai/et/etagent/api/v1/* & /office/v5/ai/et/etabtesting/api/v1/*
 //   - /office/v5/ai/ingress/privilege/{auth, privilege_query, use_ai_privilege}
 
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { computeContentMd5, decodeV2Request, encryptV2Payload } from "./v2-crypto.mjs";
 
 const TABLE_CACHE = new Map();
@@ -22,6 +22,7 @@ export function isEtAiPath(pathname) {
     pathname.startsWith("/office/v5/ai/et/etabtesting/") ||
     pathname.startsWith("/office/v5/ai/ingress/privilege/") ||
     pathname === "/office/v5/ai/aigc/completions/intention" ||
+    pathname === "/api/et/batch-generate" ||
     pathname.startsWith("/api/v2/")
   );
 }
@@ -454,7 +455,30 @@ export async function handleEtAi(req, res, pathname, deps) {
       }
       if (plainTables) saveTableContext(sessionId, { table_struct: plainTables });
       const tablesKey = `tk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      // stage63: ketaitoolbox 期望 biz_info.tables 保持原始 gzip+base64（后续用 pako.inflate 解压并回传给 completion）
+      // stage64: AI-Filling (ketaitoolbox) 解压 biz_info.tables 后期望数组，元素含 header_start_point / header_end_point。
+      // 若入参为 tableList 对象，则构造标准结构化数组再 gzip+base64 回传；同时保留 TABLE_CACHE 原文供 E-01/E-04/E-05/lingxi 使用。
+      let outTables = origTables || "";
+      try {
+        const parsed = typeof plainTables === "string" ? JSON.parse(plainTables) : plainTables;
+        if (parsed && Array.isArray(parsed.tableList) && parsed.tableList.length > 0) {
+          const structuredArr = parsed.tableList.map((t, idx) => {
+            const s = Array.isArray(t.tableStart) ? t.tableStart : [0, 0];
+            const e = Array.isArray(t.tableEnd) ? t.tableEnd : [0, 0];
+            return {
+              table_index: String(t.tableIndex ?? idx),
+              sheet_name: String(parsed.sheetname || ""),
+              header_start_point: [s[0], s[1]],
+              header_end_point: [s[0], e[1]],
+              data_start_point: [Math.min(s[0] + 1, e[0]), s[1]],
+              data_end_point: [e[0], e[1]],
+              table_start: s,
+              table_end: e,
+              tableInfo: t.tableInfo || {}
+            };
+          });
+          outTables = gzipSync(Buffer.from(JSON.stringify(structuredArr), "utf8")).toString("base64");
+        }
+      } catch { /* keep origTables */ }
       return v2Ok({
         chat_sess_id: sessionId,
         session_id: sessionId,
@@ -463,7 +487,7 @@ export async function handleEtAi(req, res, pathname, deps) {
           biz_info: {
             code: 0,
             code_msg: "",
-            tables: origTables || "",
+            tables: outTables,
             tables_key: tablesKey,
             formula_session_id: sessionId
           }
@@ -538,6 +562,66 @@ export async function handleEtAi(req, res, pathname, deps) {
                 { question: "求A1到A10的平均值" },
                 { question: "求A1到A10的最大值" }
               ]
+            }
+          }
+        });
+      }
+
+      // stage64: E-10 Excel AI 填充（biz_symbol === "et_ai_intelligent_fill"）
+      if (bizSymbol === "et_ai_intelligent_fill" || intentionCode === "wps_et_ai_fill") {
+        const fillTable = String(body?.biz_body?.biz_params?.table || body?.msg_body?.message?.content || "").slice(0, 6000);
+        const orderStr = String(body?.biz_body?.biz_params?.order || "").trim();
+        const orderKeys = orderStr ? orderStr.split(",").map((x) => x.trim()).filter(Boolean) : [];
+        const fillMsgs = [
+          {
+            role: "system",
+            content: [
+              "你是 WPS 表格 AI 智能填充引擎。请根据表格中已有的示例单元格规律，推算出所有待填充占位符键对应的值。",
+              "只返回一行合法 JSON 对象，键名必须与待填充列表完全一致，值为对应的字符串结果，不要任何解释或 Markdown 围栏。",
+              '示例格式：{"key1":"北京","key2":"杭州"}'
+            ].join("\n")
+          },
+          {
+            role: "user",
+            content: `表格与示例数据：\n${fillTable}\n\n需要填充的占位符键列表：${orderKeys.join(", ") || orderStr}`
+          }
+        ];
+        let fillVal = {};
+        let fillModel = "local-model";
+        try {
+          const out = await askLocalModel(deps, fillMsgs, { rawText: true });
+          fillModel = out.modelName;
+          const parsed = parseJsonLoose(out.reply);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            const src = parsed.fill_val && typeof parsed.fill_val === "object" ? parsed.fill_val : parsed;
+            if (orderKeys.length) {
+              for (const k of orderKeys) {
+                if (src[k] !== undefined && src[k] !== null) fillVal[k] = String(src[k]);
+              }
+            } else {
+              for (const [k, v] of Object.entries(src)) {
+                if (v !== undefined && v !== null) fillVal[k] = String(v);
+              }
+            }
+          }
+          if (typeof deps.recordLastReply === "function") {
+            deps.recordLastReply(JSON.stringify(fillVal), "et-fill");
+          }
+        } catch (error) {
+          console.log(`[et-bridge] ai-fill error: ${error?.message || error}`);
+        }
+        return v2Ok({
+          chat_sess_id: sessionId,
+          session_id: sessionId,
+          msg_id: `v2-fill-${Date.now()}`,
+          msg_finished: true,
+          model: fillModel,
+          biz_body: {
+            biz_info: {
+              code: 0,
+              code_msg: "",
+              model_type: fillModel,
+              fill_res: { fill_val: fillVal }
             }
           }
         });
@@ -864,13 +948,70 @@ export async function handleEtAi(req, res, pathname, deps) {
   }
 
   if (pathname.startsWith("/office/v5/ai/ingress/privilege/")) {
+    const flowId = `dsh-flow-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     return finishJson(makeEnvelope({
       reason_code: 0,
       can_continue: true,
+      can_use: true,
       has_privilege: true,
       is_agree: true,
-      success: true
-    }));
+      success: true,
+      deduct_result: true,
+      flow_id: flowId,
+      remain_value: 999,
+      remain_times: 999,
+      preview_times: 999,
+      total_value: 999,
+      used_value: 0
+    }, 0, "ok", ""));
+  }
+
+  /* ---------- stage64: E-06 Excel AI 批量生成直连端点（经 callModelLogged） ---------- */
+  if (pathname === "/api/et/batch-generate") {
+    const prompt = String(body?.prompt || "").trim();
+    const headers = Array.isArray(body?.headers) ? body.headers : [];
+    const rows = Array.isArray(body?.rows) ? body.rows : [];
+    const targetCol = String(body?.targetCol || "").trim();
+    const tableCtx = rows.length
+      ? JSON.stringify({ headers, rows }).slice(0, 6000)
+      : getLatestEtTableContext(15 * 60 * 1000).slice(0, 6000);
+    const batchMsgs = [
+      {
+        role: "system",
+        content: [
+          "你是 WPS 表格 AI 批量生成引擎。请根据用户指令和表格每行数据，为每一行生成对应的结果值。",
+          "只返回合法 JSON 对象，格式：",
+          '{"summary":"简短中文说明","targetCol":"目标列字母或列名","values":["第1行结果","第2行结果"]}',
+          "要求：values 数组长度必须与数据行数一致，每项为纯文本结果，不要包含多余 Markdown。"
+        ].join("\n")
+      },
+      {
+        role: "user",
+        content: [
+          `指令：${prompt || "按行生成摘要"}`,
+          targetCol ? `目标列：${targetCol}` : "",
+          `表格数据：\n${tableCtx}`
+        ].filter(Boolean).join("\n\n")
+      }
+    ];
+    try {
+      const out = await askLocalModel(deps, batchMsgs, { rawText: true });
+      const parsed = parseJsonLoose(out.reply);
+      const values = Array.isArray(parsed?.values) ? parsed.values.map((v) => String(v ?? "")) : [];
+      const summary = String(parsed?.summary || out.reply || "已完成批量生成").trim();
+      if (typeof deps.recordLastReply === "function") {
+        deps.recordLastReply(summary, "et-batch");
+      }
+      return deps.sendJson(res, 200, {
+        ok: true,
+        model: out.modelName,
+        summary,
+        targetCol: String(parsed?.targetCol || targetCol || ""),
+        values
+      });
+    } catch (error) {
+      return deps.sendJson(res, 200, { ok: false, error: `本地模型批量生成失败：${error.message}` });
+    }
   }
 
   if (
@@ -1139,6 +1280,140 @@ export async function handleEtAi(req, res, pathname, deps) {
       stream_status: "end"
     }))}\n\n`);
     return res.end();
+  }
+
+  /* ---------- 7b. AI 分列（E-09: sheetpilot/column_splitting/detect & extract，stage64） ---------- */
+  if (
+    pathname === "/office/v5/ai/sheetpilot/column_splitting/detect" ||
+    pathname === "/office/v5/ai/sheetpilot/column_splitting/extract"
+  ) {
+    const isExtract = pathname.endsWith("/extract");
+    const colData = body?.column_data && typeof body.column_data === "object" ? body.column_data : {};
+    const rawItems = Array.isArray(colData.origin_column_content)
+      ? colData.origin_column_content
+      : (Array.isArray(body?.origin_column_content)
+          ? body.origin_column_content
+          : (Array.isArray(body?.origin_data) ? body.origin_data : []));
+    const originTexts = rawItems.map((it) => {
+      if (it && typeof it === "object") return String(it.origin_data ?? it.text ?? it.value ?? "").trim();
+      return String(it ?? "").trim();
+    });
+    const nonEmpty = originTexts.filter(Boolean);
+    const reqHeaders = Array.isArray(colData.split_table_header)
+      ? colData.split_table_header.map((h) => String(h || "").trim()).filter(Boolean)
+      : (Array.isArray(body?.table_header) ? body.table_header.map((h) => String(h || "").trim()).filter(Boolean) : []);
+    const promptHint = String(body?.prompt_data || colData.column_pattern_data || "").trim();
+
+    const fallbackSplit = (items, hintHeaders) => {
+      const sepRe = /[-—–/|,，、:：\s]+/;
+      const rows = items.map((s) => {
+        const parts = s.split(sepRe).map((p) => p.trim()).filter(Boolean);
+        return parts.length >= 2 ? parts : [s, ""];
+      });
+      const colCount = Math.max(2, ...rows.map((r) => r.length));
+      const padded = rows.map((r) => {
+        const out = r.slice(0, colCount);
+        while (out.length < colCount) out.push("");
+        return out;
+      });
+      const headers = hintHeaders.length === colCount
+        ? hintHeaders
+        : Array.from({ length: colCount }, (_, i) => `分列${i + 1}`);
+      return { headers, rows: padded };
+    };
+
+    let headers = reqHeaders;
+    let rows = [];
+    if (nonEmpty.length > 0) {
+      const messages = [
+        {
+          role: "system",
+          content: [
+            "你是 WPS 表格 AI 分列引擎。请将输入的单列文本按语义拆分为结构化多列。",
+            "只输出严格合法的 JSON（不要 Markdown 围栏或解释），格式：",
+            '{"table_header":["列名1","列名2"],"table_content":[["第1行第1列","第1行第2列"],["第2行第1列","第2行第2列"]]}',
+            "要求：table_content 的行数必须与输入数组长度完全一致，每行列数必须与 table_header 长度完全一致。"
+          ].join("\n")
+        },
+        {
+          role: "user",
+          content: [
+            reqHeaders.length ? `目标列名：${JSON.stringify(reqHeaders)}` : "",
+            promptHint ? `拆分规则提示：${promptHint}` : "",
+            `待分列数据（共 ${originTexts.length} 项）：\n${JSON.stringify(originTexts.slice(0, 60))}`
+          ].filter(Boolean).join("\n")
+        }
+      ];
+      try {
+        const { reply } = await askLocalModel(deps, messages);
+        const parsed = parseJsonLoose(reply);
+        if (parsed && Array.isArray(parsed.table_header) && Array.isArray(parsed.table_content) && parsed.table_content.length > 0) {
+          const parsedHeaders = parsed.table_header.map((h) => String(h || "").trim()).filter(Boolean);
+          const colCount = Math.max(1, parsedHeaders.length);
+          const normRows = originTexts.map((orig, idx) => {
+            const r = Array.isArray(parsed.table_content[idx]) ? parsed.table_content[idx] : [orig];
+            const out = r.slice(0, colCount).map((c) => String(c ?? "").trim());
+            while (out.length < colCount) out.push("");
+            return out;
+          });
+          headers = parsedHeaders;
+          rows = normRows;
+        }
+      } catch { /* fallback below */ }
+    }
+    if (!rows.length || !headers.length) {
+      const fb = fallbackSplit(originTexts.length ? originTexts : ["示例-值"], reqHeaders);
+      headers = fb.headers;
+      rows = fb.rows;
+    }
+    const patternDesc = `按语义拆分为 ${headers.join(" / ")}`;
+    const splitItems = originTexts.map((orig, idx) => ({
+      origin_data: orig,
+      split_content: rows[idx] || [orig],
+      sort: idx
+    }));
+    const resultObj = {
+      table_header: headers,
+      table_content: rows,
+      prompt_data: patternDesc,
+      preview_result_status: "valid_preview",
+      version: "1.0"
+    };
+
+    if (isExtract) {
+      return finishJson(makeEnvelope({
+        session_id: sessionId,
+        msg_finished: true,
+        column_split_result: splitItems,
+        table_header: headers,
+        table_content: rows,
+        split_table_header: headers,
+        split_table_content: rows,
+        extra: {
+          column_split_result: splitItems,
+          table_header: headers,
+          table_content: rows
+        }
+      }));
+    }
+    return finishJson(makeEnvelope({
+      session_id: sessionId,
+      msg_finished: true,
+      preview_result_status: "valid_preview",
+      column_analyze_result: resultObj,
+      split_table_header: headers,
+      split_table_content: rows,
+      table_header: headers,
+      table_content: rows,
+      column_pattern_data: patternDesc,
+      extra: {
+        preview_result_status: "valid_preview",
+        column_analyze_result: resultObj,
+        table_header: headers,
+        table_content: rows,
+        prompt_data: patternDesc
+      }
+    }));
   }
 
   /* ---------- 8. 其它未显式覆盖的表格 AI 子路径优雅降级 ---------- */

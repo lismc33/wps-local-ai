@@ -1,4 +1,5 @@
 import http from "node:http";
+import { execFile } from "node:child_process";
 import { appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +26,7 @@ import { decryptRequest, encryptResponse, getEncryptionInfo } from "./ai-encrypt
 import { decodeV2Request } from "./v2-crypto.mjs";
 import { getLatestEtTableContext, getLatestEtTableEntry, handleEtAi, isEtAiPath } from "./et-bridge.mjs";
 import { handleWppAi, isWppAiPath } from "./wpp-bridge.mjs";
-import { getLatestUploadedDocEntry, getLatestUploadedPdfText, handlePdfAi, isPdfAiPath } from "./pdf-bridge.mjs";
+import { extractTextFromUploadedPayload, getLatestUploadedDocEntry, getLatestUploadedPdfText, handlePdfAi, isPdfAiPath } from "./pdf-bridge.mjs";
 /* stage59：Word 校对桥接（基础校对 text/correct、AI 校对 completions/correct、公文/英文校对 ai/stream）。
  * 必须位于 isEtAiPath（其 /api/v2/* 兜底）与 isPdfAiPath（其 completions/correct 分支）之前分发；
  * completions/correct 仅当 intention_code 为校对族时接管，其余仍归 pdf-bridge。 */
@@ -953,6 +954,93 @@ function extractComposePrompt(body) {
   }
 }
 
+function buildComposeMessages(info, composePath = "") {
+  const sp = info.systemPrompt || {};
+  const spId = String(sp.id || "").trim();
+  const pr = sp?.attrs?.prompt_replace && typeof sp.attrs.prompt_replace === "object" ? sp.attrs.prompt_replace : {};
+  const intentCode = String(info.businessInfo?.billing_info?.intention_code || "").trim();
+
+  // 1) Excel =WPSAI.* 自定义函数（=WPSAI.TRANSLATE / =WPSAI / =WPSAI.EXTRACT / =WPSAI.CLASSIFY 等）
+  if (spId.startsWith("wpsai_functioncode_") || intentCode.startsWith("wps_et_aifunction_")) {
+    const dataObj = pr.data;
+    let srcText = "";
+    if (dataObj && typeof dataObj === "object") {
+      srcText = Object.values(dataObj).map((v) => String(v ?? "")).filter(Boolean).join("\n");
+    } else if (typeof dataObj === "string") {
+      srcText = dataObj;
+    }
+    if (!srcText) srcText = String(info.prompt || info.refTexts.join("\n") || "").trim();
+    const task = String(pr.task || pr.target_lang || pr.prompt || "").trim();
+    const isTranslate = spId.includes("translate") || intentCode.includes("translate");
+    const isExtract = spId.includes("extract") || intentCode.includes("extract");
+    const isClassify = spId.includes("classify") || intentCode.includes("classify");
+    const isSummarize = spId.includes("summarize") || intentCode.includes("summarize");
+
+    let sys = "你是 WPS 表格 AI 函数求值引擎。你必须直接输出填入 Excel 单元格的最终结果文本本身，严禁输出任何解释、前缀、编号、引号或 Markdown 标记。";
+    let usr = "";
+    if (isTranslate) {
+      const targetLang = task || (/[\u4e00-\u9fff]/.test(srcText) ? "英文" : "中文");
+      sys = `你是专业中英互译引擎。请将输入文本准确翻译为${targetLang}。只输出最自然准确的一行译文，严禁输出备选译法、括号注释、解释或换行。`;
+      usr = srcText || "Hello";
+    } else if (isExtract) {
+      usr = `请从以下文本中按要求提取信息。\n要求：${task || "提取核心实体或关键值"}\n文本：${srcText}`;
+    } else if (isClassify) {
+      usr = `请对以下文本进行分类，只输出最匹配的一个类别名称。\n分类要求/候选：${task || "自动归类"}\n文本：${srcText}`;
+    } else if (isSummarize) {
+      usr = `请用一句话极简概括以下文本（不超过 30 字）。\n文本：${srcText}`;
+    } else {
+      usr = task ? `任务要求：${task}\n输入内容：${srcText}` : (srcText || "请给出简短结果");
+    }
+    return [
+      { role: "system", content: sys },
+      { role: "user", content: usr }
+    ];
+  }
+
+  // 2) PPT 演讲备注 — 页面类型判断（ppt_note_type）
+  if (spId === "ppt_note_type") {
+    const pageText = String(pr.text || info.prompt || "").trim();
+    return [
+      {
+        role: "system",
+        content: "你是 PPT 页面分类器。根据给定幻灯片文本判断其页面类型，仅输出以下英文枚举之一：startpage、catalogpage、transitionpage、contentpage、endpage。不要输出任何其他字符。"
+      },
+      { role: "user", content: pageText || "封面标题" }
+    ];
+  }
+
+  // 3) PPT 演讲备注 — 单页/全文演讲稿生成（wpp_ppt_single_note / ppt_note_* / wps-wpp/generate_speech）
+  if (spId.includes("wpp_ppt_") || spId.includes("ppt_note_") || composePath.includes("generate_speech")) {
+    const specify = String(pr.specify || pr.text || info.prompt || "").trim();
+    const allContent = String(pr.all || "").trim().slice(0, 3000);
+    const space = String(pr.space || "中篇幅").trim();
+    const style = String(pr.style || "通用").trim();
+    const lang = String(pr.language || "中文").trim();
+    const lengthHint = /短|简|short/i.test(space) ? "80~150 字" : (/长|详|long/i.test(space) ? "250~400 字" : "150~260 字");
+    return [
+      {
+        role: "system",
+        content: `你是资深演示文稿演讲稿撰写助手。你的唯一任务是把【当前幻灯片】的要点扩写成一段自然流畅、口语化、演讲者可直接照读的${lang}演讲备注（风格：${style}，篇幅：约 ${lengthHint}）。严禁做错别字校对、严禁复述或修改原文、严禁输出标题符号或任何解释性前言，直接输出第一人称演讲正文。`
+      },
+      {
+        role: "user",
+        content: [
+          specify ? `【当前幻灯片内容（请针对本页撰写演讲词）】\n${specify}` : "【当前幻灯片内容】\n请生成开场演讲备注",
+          allContent ? `【整份PPT背景参考（仅供了解上下文，勿逐页复述或校对）】\n${allContent}` : ""
+        ].filter(Boolean).join("\n\n")
+      }
+    ];
+  }
+
+  const prompt = info.prompt || info.refTexts.join("\n") || "写一段简短的文字。";
+  const messages = [];
+  if (sp.prompt_type) {
+    messages.push({ role: "system", content: `你是 WPS AI 写作助手（场景: ${sp.prompt_type}）。请直接输出高质量中文正文，不要输出多余说明。` });
+  }
+  messages.push({ role: "user", content: prompt });
+  return messages;
+}
+
 async function apiWpsCompose(req, res) {
   const rawText = await readText(req);
   let raw = {};
@@ -976,21 +1064,69 @@ async function apiWpsCompose(req, res) {
     await appendFile(COMPOSE_LOG, JSON.stringify({ at: new Date().toISOString(), url: req.url, body: raw }) + "\n", "utf8");
   } catch { /* 日志失败不影响主流程 */ }
 
-  const prompt = info.prompt || info.refTexts.join("\n") || "写一段简短的文字。";
-  const messages = [];
-  if (info.systemPrompt?.prompt_type) {
-    messages.push({ role: "system", content: `你是 WPS AI 写作助手（场景: ${info.systemPrompt.prompt_type}）。` });
-  }
-  messages.push({ role: "user", content: prompt });
+  const composePath = new URL(req.url || "/aigc/completions/compose", "http://localhost").pathname;
+  const messages = buildComposeMessages(info, composePath);
 
   let reply = "";
   try {
     // 默认用 selectedModel（与热重载 modelProfiles.api 同源）；?profile=<name> 可切换档案
     const profileName = new URL(req.url, "http://localhost").searchParams.get("profile");
     const model = selectedModel({ modelProfile: profileName || process.env.DSH_COWORK_MODEL_PROFILE || "api" });
-    const composePath = new URL(req.url || "/aigc/completions/compose", "http://localhost").pathname;
-    const plan = await callModelLogged(composePath, { ...config, model }, messages);
-    reply = String(plan.reply || "");
+    const plan = await callModelLogged(composePath, { ...config, model }, messages, { rawText: true });
+    reply = String(plan.reply || "").trim();
+    // Excel =WPSAI.* 函数结果清理首尾引号与 Markdown 代码块围栏，并按 etmain.dll onChatSessionComposeResult
+    // 期望的 ```json\n{"0":"..."}\n``` 键值映射格式封装回传
+    const spId = String(info.systemPrompt?.id || "");
+    const intentCode = String(info.businessInfo?.billing_info?.intention_code || "");
+    if (spId.startsWith("wpsai_functioncode_") || intentCode.startsWith("wps_et_aifunction_")) {
+      reply = reply.replace(/^```[a-zA-Z]*\s*\r?\n?/, "").replace(/\r?\n?```\s*$/, "").trim();
+      if ((reply.startsWith('"') && reply.endsWith('"')) || (reply.startsWith("“") && reply.endsWith("”"))) {
+        reply = reply.slice(1, -1).trim();
+      }
+      const isTranslateFn = spId.includes("translate") || intentCode.includes("translate");
+      const dataObj = info.systemPrompt?.attrs?.prompt_replace?.data;
+      const keys = (dataObj && typeof dataObj === "object" && !Array.isArray(dataObj))
+        ? Object.keys(dataObj)
+        : ["0"];
+      if (isTranslateFn && keys.length === 1 && reply.includes("\n")) {
+        const firstLine = reply
+          .split(/\r?\n/)
+          .map((l) => l.replace(/^[-*•\d.、\s]+/, "").replace(/^\*\*|\*\*$/g, "").trim())
+          .find((l) => l.length > 0 && !/^(?:译文|翻译|备选|注|说明)[:：]?$/i.test(l));
+        if (firstLine) {
+          reply = firstLine.replace(/^(?:译文|翻译)[:：]\s*/i, "").trim();
+        }
+      }
+      let mapObj = null;
+      try {
+        const parsed = JSON.parse(reply);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && keys.some((k) => k in parsed)) {
+          mapObj = {};
+          for (const k of keys) mapObj[k] = String(parsed[k] ?? "");
+        }
+      } catch { /* wrap plain text below */ }
+      if (!mapObj) {
+        mapObj = {};
+        if (keys.length === 1) {
+          mapObj[keys[0]] = reply;
+        } else {
+          const lines = reply.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+          keys.forEach((k, i) => { mapObj[k] = lines[i] ?? reply; });
+        }
+      }
+      reply = "```json\n" + JSON.stringify(mapObj) + "\n```";
+    } else if (
+      spId.includes("ppt_note_") ||
+      spId.includes("wpp_ppt_single_note") ||
+      spId.includes("wpp_ppt_note_") ||
+      intentCode === "wps_wpp_generate_speech" ||
+      composePath.includes("/generate_speech")
+    ) {
+      // kwppcopilot generateNote.chunk.js 依赖 <output>...</output> 标记提取演讲稿正文
+      if (!reply.includes("<output>")) {
+        reply = `<output>${reply}</output>`;
+      }
+    }
     recordLastReply(reply, "compose");
   } catch (error) {
     // 本地模型不可用：返回占位文本，避免 WPS 界面报错
@@ -999,6 +1135,7 @@ async function apiWpsCompose(req, res) {
 
   const sessionId = info.sessionId || `compose-${Date.now()}`;
   const msgId = info.msgId || `compose-msg-${Date.now()}`;
+  const reqId = new URL(req.url, "http://localhost").searchParams.get("request_id") || "";
   const payload = {
     code: 0,
     result: "success",
@@ -1015,29 +1152,276 @@ async function apiWpsCompose(req, res) {
       },
       msg_id: msgId,
       session_id: sessionId,
-      request_id: new URL(req.url, "http://localhost").searchParams.get("request_id") || ""
+      request_id: reqId
     }
   };
 
   const wantStream = info.stream === true || String(req.headers.accept || "").includes("text/event-stream");
   if (wantStream) {
+    const chunkPayload = {
+      ...payload,
+      data: {
+        ...payload.data,
+        stream_status: "generating",
+        message_data: {
+          ...payload.data.message_data,
+          content: { delta: reply, full: reply, content_type: "other" },
+          msg_finished: false
+        }
+      }
+    };
+    const donePayload = {
+      ...payload,
+      data: {
+        ...payload.data,
+        stream_status: "done",
+        message_data: {
+          ...payload.data.message_data,
+          content: { delta: "", full: reply, content_type: "other" },
+          msg_finished: true
+        }
+      }
+    };
     res.writeHead(200, {
       "content-type": "text/event-stream; charset=utf-8",
       "cache-control": "no-cache, no-transform",
       "access-control-allow-origin": "*"
     });
-    res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    res.write(`data: ${JSON.stringify(chunkPayload)}\n\n`);
+    res.write(`data: ${JSON.stringify(donePayload)}\n\n`);
     return res.end();
   }
 
   if (encCtx) {
-    const enc = encryptResponse(JSON.stringify(payload, null, 2), encCtx);
-    if (enc) {
+    const encData = encryptResponse(JSON.stringify(payload.data), encCtx);
+    if (encData) {
+      const out = JSON.stringify({ code: 0, result: "ok", msg: "", data: encData });
       res.writeHead(200, { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*" });
-      return res.end(enc);
+      return res.end(out);
     }
   }
   return sendJson(res, 200, payload);
+}
+
+/* ---------- stage64: 本地 AI 文档脑图生成端点（W-15 Word / F-10 PDF 共用） ---------- */
+function normalizeMindmapNode(node, depth = 0) {
+  if (!node || depth > 5) return null;
+  if (typeof node === "string") {
+    const t = node.trim();
+    return t ? { title: t.slice(0, 120), children: [] } : null;
+  }
+  const title = String(node.title || node.text || node.name || node.topic || "").trim().slice(0, 120);
+  if (!title) return null;
+  const rawChildren = Array.isArray(node.children) ? node.children : (Array.isArray(node.nodes) ? node.nodes : []);
+  const children = rawChildren.map((c) => normalizeMindmapNode(c, depth + 1)).filter(Boolean);
+  return { title, children };
+}
+
+function parseMindmapTree(rawReply, fallbackTitle = "文档脑图") {
+  const s = String(rawReply || "").trim();
+  const fenced = s.match(/```(?:json)?\s*\r?\n?([\s\S]*?)```/i);
+  const cand = fenced ? fenced[1].trim() : s;
+  const start = cand.indexOf("{");
+  const end = cand.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    try {
+      const parsed = JSON.parse(cand.slice(start, end + 1));
+      const root = normalizeMindmapNode(parsed.root || parsed.tree || parsed);
+      if (root && root.children.length > 0) return root;
+    } catch { /* fallback to markdown outline parser */ }
+  }
+  // Markdown 标题 / 列表树兜底解析
+  const lines = s.split(/\r?\n/).map((l) => l.replace(/\t/g, "  ")).filter((l) => l.trim());
+  const root = { title: fallbackTitle, children: [] };
+  let curL1 = null;
+  let curL2 = null;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^#\s+/.test(trimmed)) {
+      root.title = trimmed.replace(/^#\s+/, "").trim().slice(0, 120) || root.title;
+    } else if (/^##\s+/.test(trimmed)) {
+      curL1 = { title: trimmed.replace(/^##\s+/, "").trim().slice(0, 120), children: [] };
+      curL2 = null;
+      if (curL1.title) root.children.push(curL1);
+    } else if (/^###\s+/.test(trimmed)) {
+      curL2 = { title: trimmed.replace(/^###\s+/, "").trim().slice(0, 120), children: [] };
+      if (!curL1) { curL1 = { title: "核心内容", children: [] }; root.children.push(curL1); }
+      if (curL2.title) curL1.children.push(curL2);
+    } else if (/^[-*+•]\s+/.test(trimmed) || /^\d+[.、]\s+/.test(trimmed)) {
+      const indent = line.length - line.trimStart().length;
+      const text = trimmed.replace(/^(?:[-*+•]|\d+[.、])\s+/, "").trim().slice(0, 120);
+      if (!text) continue;
+      if (indent < 2 && !curL1) {
+        curL1 = { title: text, children: [] };
+        root.children.push(curL1);
+      } else if (indent < 2) {
+        curL2 = { title: text, children: [] };
+        curL1.children.push(curL2);
+      } else {
+        const parent = curL2 || curL1 || root;
+        parent.children.push({ title: text, children: [] });
+      }
+    }
+  }
+  if (!root.children.length) {
+    root.children.push({ title: s.slice(0, 80) || "暂无可解析内容", children: [] });
+  }
+  return root;
+}
+
+function mindmapTreeToMarkdown(node, level = 0) {
+  if (!node) return "";
+  const prefix = level === 0 ? "# " : (level === 1 ? "## " : `${"  ".repeat(Math.max(0, level - 2))}- `);
+  const lines = [`${prefix}${node.title}`];
+  for (const child of node.children || []) {
+    lines.push(mindmapTreeToMarkdown(child, level + 1));
+  }
+  return lines.join("\n");
+}
+
+function countMindmapNodes(node) {
+  if (!node) return 0;
+  return 1 + (node.children || []).reduce((acc, c) => acc + countMindmapNodes(c), 0);
+}
+
+function extractPdfTextLocal(filePath) {
+  return new Promise((resolve) => {
+    const pyCode = [
+      "import sys",
+      "try:",
+      "    import pymupdf as fitz",
+      "except Exception:",
+      "    import fitz",
+      "doc = fitz.open(sys.argv[1])",
+      "out = []",
+      "for i in range(min(len(doc), 30)):",
+      "    out.append(doc[i].get_text() or '')",
+      "sys.stdout.write('\\n'.join(out).strip()[:12000])"
+    ].join("\n");
+    execFile("python", ["-c", pyCode, filePath], { timeout: 10000, maxBuffer: 2 * 1024 * 1024, encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "utf-8" } }, (err, stdout) => {
+      if (err) return resolve("");
+      resolve(String(stdout || "").trim());
+    });
+  });
+}
+
+function isEmptyJsonNoise(txt) {
+  const t = String(txt || "").trim();
+  if (!t) return true;
+  if (/^(?:\{\}|\[\]|null|undefined)$/i.test(t)) return true;
+  if (t.startsWith("{") || t.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(t);
+      const strs = [];
+      const walk = (v) => {
+        if (typeof v === "string") {
+          const s = v.trim();
+          if (s && !/^(?:ok|success|error|fail|null|undefined)$/i.test(s)) strs.push(s);
+        } else if (Array.isArray(v)) {
+          for (const item of v) walk(item);
+        } else if (v && typeof v === "object") {
+          for (const val of Object.values(v)) walk(val);
+        }
+      };
+      walk(parsed);
+      if (strs.join("").length < 10) return true;
+    } catch { /* not valid json, keep as text */ }
+  }
+  return false;
+}
+
+async function apiMindmapGenerate(req, res) {
+  const body = await readJsonSafe(req);
+  const appName = String(body.appName || "wps").trim().toLowerCase();
+  const depth = String(body.depth || "深入").trim();
+  const language = String(body.language || "中文").trim();
+  const scope = String(body.scope || "全文生成").trim();
+  const titleHint = String(body.title || "").trim();
+  const docPath = String(body.docPath || "").trim();
+  let docText = String(body.docText || body.content || body.text || "").trim();
+  if (isEmptyJsonNoise(docText)) docText = "";
+  let source = "inline";
+  if (docText.length < 20 && docPath && /\.(?:docx|pdf|txt|md)$/i.test(docPath)) {
+    try {
+      const st = await stat(docPath);
+      if (st.isFile() && st.size > 0 && st.size <= 20 * 1024 * 1024) {
+        const buf = await readFile(docPath);
+        const ext = extname(docPath).toLowerCase();
+        let extracted = ext === ".txt" || ext === ".md"
+          ? buf.toString("utf8").trim()
+          : String(extractTextFromUploadedPayload(buf, "", ext) || "").trim();
+        if (!extracted && ext === ".pdf") {
+          extracted = await extractPdfTextLocal(docPath);
+        }
+        if (extracted.length > docText.length) {
+          docText = extracted;
+          source = "local-file";
+        }
+      }
+    } catch { /* fallback to uploaded-doc */ }
+  }
+  if (docText.length < 20) {
+    const latestDoc = getLatestUploadedDocEntry(30 * 60 * 1000, 12000);
+    if (latestDoc?.text && latestDoc.text.trim().length > docText.length) {
+      docText = latestDoc.text.trim();
+      source = "uploaded-doc";
+    }
+  }
+  if (docText.length < 10) {
+    return sendJson(res, 200, {
+      ok: false,
+      error: "未能提取到当前文档正文，请先在文档中添加内容或触发一次全文总结后再生成脑图。"
+    });
+  }
+  const branchRule = /精简|简要|brief/i.test(depth)
+    ? "3~4 个一级分支，每个一级分支下 2~3 个二级节点"
+    : "3~6 个一级分支，每个一级分支下 2~4 个二级节点，必要时展开三级要点";
+  const langRule = /英|en/i.test(language) ? "English" : "简体中文";
+  const messages = [
+    {
+      role: "system",
+      content: [
+        `你是专业文档结构化思维导图生成器。请基于给定文档正文，用${langRule}提炼出一棵层次清晰的思维导图，严格输出合法 JSON（不要输出任何 Markdown 围栏、前言或后记）：`,
+        '{"title":"中心主题（不超过24字）","children":[{"title":"一级分支1","children":[{"title":"二级要点1","children":[]},{"title":"二级要点2","children":[]}]}]}',
+        `要求：${branchRule}；每个节点标题精炼准确（6~24字），忠实反映原文核心事实与关键指标，严禁照抄原文大段文字。`
+      ].join("\n")
+    },
+    {
+      role: "user",
+      content: [
+        `请根据以下文档内容，用${langRule}生成结构化思维导图（${branchRule}），严格按以下 JSON 格式输出，不要复述原文，不要加解释：`,
+        '{"title":"中心主题","children":[{"title":"一级分支","children":[{"title":"二级要点","children":[]}]}]}',
+        titleHint ? `文档标题：${titleHint}` : "",
+        `生成范围：${scope}`,
+        `【文档正文开始】\n${docText.slice(0, 8000)}\n【文档正文结束】`
+      ].filter(Boolean).join("\n\n")
+    }
+  ];
+  try {
+    const model = selectedModel({ modelProfile: process.env.DSH_COWORK_MODEL_PROFILE || "api" });
+    const plan = await callModelLogged("/api/mindmap/generate", { ...config, model }, messages, { rawText: true });
+    const rawReply = String(plan?.reply || "").trim();
+    const tree = parseMindmapTree(rawReply, titleHint || "文档思维导图");
+    const markdown = mindmapTreeToMarkdown(tree, 0);
+    const nodeCount = countMindmapNodes(tree);
+    recordLastReply(markdown, "mindmap");
+    console.log(`[mindmap] ok app=${appName} source=${source} docLen=${docText.length} nodes=${nodeCount}`);
+    return sendJson(res, 200, {
+      ok: true,
+      model: String(model?.name || "local-model"),
+      appName,
+      source,
+      sourceLen: docText.length,
+      nodeCount,
+      tree,
+      markdown
+    });
+  } catch (error) {
+    return sendJson(res, 200, {
+      ok: false,
+      error: `本地模型生成脑图失败：${error.message}`
+    });
+  }
 }
 
 function event(res, type, data) {
@@ -1683,7 +2067,7 @@ async function apiV1Chat(req, res) {
  * DSH_HISTORY_PASSTHROUGH=1 时改为经 cowork-passthrough.mjs 转发官方（wps_sid 仅内存注入，
  * 日志只走 redactUrl）。默认关闭：本地实现优先。 */
 const HISTORY_PASSTHROUGH = process.env.DSH_HISTORY_PASSTHROUGH === "1";
-const HISTORY_ROUTE = /^\/office\/v5\/ai\/sessions(?:\/(list|history\/list|create|close)|\/([^/]+)\/history\/([^/]+)\/(feedback|delete))$/;
+const HISTORY_ROUTE = /^\/office\/v5\/ai\/sessions(?:\/(list|history\/list|create|close)|\/([^/]+)\/(close)|\/([^/]+)\/history\/([^/]+)\/(feedback|delete))$/;
 
 /** V5 信封：{code:0, result:"success", msg:"", data}。items/total 同时平铺到顶层，
  *  兼容 SDK request() 返回「axios 响应」或「响应体」两种解包层级（n.data 取值点不同）。 */
@@ -1727,8 +2111,9 @@ async function apiHistory(req, res, m) {
       });
       return res.end(body);
     };
-    if (encCtx?.algorithm === "AESGCM") {
-      // Native kaichatclient.DLL (AESGCM) parses single-line outer JSON and AES-GCM decrypts JSON["data"]
+    if (encCtx) {
+      // WPS V5 encrypted clients (AESGCM native kaichatclient.DLL & AESCBC webview SDK)
+      // parse outer JSON { code, result, msg, data } and decrypt JSON["data"].
       const inner = JSON.stringify(payload?.data ?? {});
       const encData = encryptResponse(inner, encCtx);
       if (encData) {
@@ -1740,11 +2125,7 @@ async function apiHistory(req, res, m) {
         });
       }
     }
-    const text = JSON.stringify(payload);
-    const enc = encCtx ? encryptResponse(text, encCtx) : null;
-    if (!enc) return sendCompact(payload);
-    res.writeHead(200, { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*" });
-    return res.end(enc);
+    return sendCompact(payload);
   };
   if (m[1] === "list") {
     return finish(v5Envelope(await listSessions(body)));
@@ -1765,14 +2146,14 @@ async function apiHistory(req, res, m) {
     };
     return finish({ code: 0, result: "ok", msg: "", data, session_id: rec.session_id });
   }
-  if (m[1] === "close") {
-    const sid = String(body.session_id || body.chat_sess_id || body.params?.session_id || "");
+  if (m[1] === "close" || m[3] === "close") {
+    const sid = String(m[2] || body.session_id || body.chat_sess_id || body.params?.session_id || "");
     const rec = sid ? await closeSessionRecord(sid) : null;
     return finish({ code: 0, result: "success", msg: rec ? "" : "session not found (ignored)", data: {} });
   }
-  const sid = decodeURIComponent(m[2] || "");
-  const hid = decodeURIComponent(m[3] || "");
-  if (m[4] === "feedback") {
+  const sid = decodeURIComponent(m[4] || "");
+  const hid = decodeURIComponent(m[5] || "");
+  if (m[6] === "feedback") {
     const fb = await setFeedbackRecord(sid, hid, body);
     return finish({ code: 0, result: "success", msg: fb ? "" : "history not found (ignored)", data: fb ? { ...fb } : {} });
   }
@@ -2069,7 +2450,8 @@ const server = http.createServer(async (req, res) => {
   if (
     pathname === "/aigc/completions/compose" ||
     pathname === "/office/v5/ai/aigc/completions/compose" ||
-    pathname.endsWith("/aigc/completions/compose")
+    pathname.endsWith("/aigc/completions/compose") ||
+    pathname.includes("/aigc/completions/compose/")
   ) {
     return await apiWpsCompose(req, res);
   }
@@ -2109,6 +2491,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/api/ai-bridge/chat" && req.method === "POST") return await apiBridgeChat(req, res);
     if (pathname === "/api/ai-bridge/status" && req.method === "GET") return sendJson(res, 200, { ok: true, online: bridgeOnline(), lastPollAt: bridgeState.lastPollAt, lastResultAt: bridgeState.lastResultAt, pending: bridgeState.tasks.length, waiters: bridgeState.waiters.length });
     if (pathname === "/api/lingxi/local-chat" && req.method === "POST") return await apiLingxiLocalChat(req, res);
+    if (pathname === "/api/mindmap/generate" && req.method === "POST") return await apiMindmapGenerate(req, res);
     if (pathname === "/api/lingxi/chat" && req.method === "POST") return await apiLingxiChat(req, res);
     if (pathname === "/api/lingxi/models" && req.method === "GET") return await apiLingxiModels(res);
     if (pathname === "/api/lingxi/balance" && req.method === "GET") return await apiLingxiBalance(res);

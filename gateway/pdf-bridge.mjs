@@ -426,7 +426,7 @@ function extractTextFromZipOoxml(buf, maxChars = 200000) {
   return "";
 }
 
-function extractTextFromUploadedPayload(buf, contentType, extHint = "") {
+export function extractTextFromUploadedPayload(buf, contentType, extHint = "") {
   const ct = String(contentType || "").toLowerCase();
   if (ct.startsWith("image/")) return "";
   const head = buf.subarray(0, 8).toString("latin1");
