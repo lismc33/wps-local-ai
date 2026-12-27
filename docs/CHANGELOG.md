@@ -3,6 +3,24 @@
 > 版本号与 GitHub Releases / `release/v*/MANIFEST.md` 一一对应；每版冻结快照见主工作区 `release/` 目录。
 > 详细阶段验收：`hook/stageNN_acceptance.md`；设计演进：`docs/WPS_AI模型接管_方案A_完整文档.md` §7.9–§7.13。
 
+## [未发布] — stage65（2026-12-27）
+
+### 补测 / 复测
+- **补测全部 8 项未测项，矩阵未测清零（8 -> 0），FAIL 保持 0，最终 PASS 40 / PARTIAL 11 / BLOCKED 4**（详见 `hook/stage65_acceptance.md` 与 `hook/stage61_feature_matrix.md`）：
+  - **PASS**：`W-10`（续写/缩写/润色/更正式/改语风，同源 `text/correct` 3 次真实调用 `ok:true` replyLen=995/1468/1216）、`W-11`（全文润色，进度弹窗 + 2 条修正建议卡 `ok:true` replyLen=1036）；
+  - **PARTIAL**：`W-12`（伴写/仿写依赖实时输入态与下拉交互）、`W-16`（法律助手入口自动化受限，底层问答管线 W-06 已本地可用）、`W-17`（AI 讲文档/语音笔记/总结生图强依赖云端 TTS/ASR/生图）、`P-06`（美化助手与 AI 单页排版本地可用、AI 推荐素材需云端实名）、`F-13`（AI 引用开关自动化未生效、总结生图需云端）、`F-14`（划选解释悬浮条坐标自动化不稳定）；
+  - **E-06 在线复测**（上游 127.0.0.1:3065 已恢复）：Excel 批量生成浮窗返回本地模型文本卡片（`/api/v2/chat/completion ok:true replyLen=1023`；直连端点 `/api/et/batch-generate ok:true replyLen=548`），不再出现 `fetch failed`；原生 `etagent` 多格直写仍未开放，保持 PARTIAL 并写明差距（卡片输出「J1:J9 可直接粘贴内容」提示粘贴而非写回）。
+
+### 体验小修（P2）
+- **lingxi 本地卡片轻量 Markdown 渲染**（`hook/stage31_network.js` `renderCard` v65）：
+  - 新增 `escHtml` / `decEnt` / `mdInline` / `mdToHtml` 纯函数渲染器：`**粗体**`、`#` 标题、`| 表格 |`（含表头）、```` ``` ```` 代码块、有序/无序列表、引用、分隔线、行内代码；
+  - 先 `escHtml` 转义再渲染防 XSS；`&nbsp;` 等 HTML 实体双重解码后安全显示；解析异常回退纯文本；
+  - 新增 `gateway/stage65_md_render_selftest.mjs`（注入 JS 语法解析 + 8 组渲染/XSS 断言），纳入 `npm run check`。
+- **原生错误行残留清理增强**：`cleanupNativeErrorRow` 向上 4 层隐藏错误文本/重试按钮/相邻橙色 ⓘ 图标；新增 `hideNativeResidueNear`（卡片渲染成功后清扫前兄弟链）与 `sweepLegacyResidue`（周期清扫历史消息残留，`data-dsh-lx-hidden` 标记防重扫）；Word 实机验证卡片旁无橙色 ⓘ 与原生「重试」残留、表格/粗体/标题/列表正常渲染、无 `**`/`&nbsp;` 原始标记（对照 `stage62_shots/04_word_lingxi_exact.png`）。
+
+### 文档
+- `docs/FAQ.md` 新增「网络异常，请检查网络后重试 / 模型调用失败：fetch failed」排障（检查 Agent2API 等本机模型代理是否在线、`POST http://127.0.0.1:8788/api/config/test` 自检）与全量回归命令清单。
+
 ## [未发布] — stage64（2026-12-27）
 
 ### 修复 / 新增

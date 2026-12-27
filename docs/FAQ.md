@@ -106,6 +106,33 @@ stage64 起已打通本地模型桥接：
 **Q19. 消息「复制」按钮在哪？**
 cowork 模式宿主没有原生复制入口（#8）。已通过主面板底部状态栏的 `📋 复制` 按钮（与 `⚙ API 设置` 同一组，位于 32px 底部安全区，不遮挡原生按钮）及 `⚙ API 设置` 浮层内的「复制本次结果」按钮（`GET /api/last-reply`）缓解。
 
+**Q19b. 右侧 lingxi 面板提示「网络异常，请检查网络后重试」或「模型调用失败：fetch failed」怎么办？**
+这类提示分两种情况：
+- **本地模型上游离线（最常见）**：本机模型代理（如 Agent2API，默认 `http://127.0.0.1:3065`）未启动或上游账号失效时，网关调用上游会报 `fetch failed`，浮窗/卡片显示「网络异常」。自检命令：`POST http://127.0.0.1:8788/api/config/test`（返回 `ok:true` + 模型数即上游在线）；再核对 `gateway\config.json` 的 `model.baseUrl/apiKey/name` 与代理实际监听端口一致。恢复代理后无需重启网关，直接重试即可。
+- **上游返回错误**：看 `hook\gateway_model_calls.jsonl` 尾部 `ok:false` 行与 `hook\gateway.log` 尾部错误摘要；`degraded:true` 表示网关降级响应。
+- 排查顺序：代理进程在线 → `config/test` 自检 → `config.json` 指向 → `gateway_model_calls.jsonl` 错误详情。
+
+**Q19c. stage65 全量回归命令清单（验收/升级后跑一遍）？**
+```bat
+npm run check
+node gateway\stage35_config_selftest.mjs      & rem 9/9
+node gateway\stage43_shim_selftest.mjs        & rem 7/7
+node gateway\stage57_lingxi_pdf_selftest.mjs  & rem 7/7
+node gateway\stage59_proofread_selftest.mjs   & rem 7/7
+node gateway\stage59b_proofread_selftest.mjs  & rem 4/4
+node gateway\stage60_word_summary_selftest.mjs& rem 4/4
+node gateway\stage62_fix_selftest.mjs         & rem 4/4
+node gateway\stage63_qa_et_selftest.mjs       & rem 4/4
+node gateway\stage64_tools_selftest.mjs       & rem 7/7
+node gateway\stage65_md_render_selftest.mjs   & rem 8 组断言
+node gateway\stage42_entitlement_selftest.mjs & rem 5/5
+powershell -NoProfile -ExecutionPolicy Bypass -File hook\verify-after-upgrade.ps1
+hook\start-hook.bat status                     & rem 0 告警 + consistency OK
+```
+
+**Q19d. lingxi 本地卡片支持哪些 Markdown？残留的橙色 ⓘ / 原生「重试」还会出现吗？**
+stage65 起本地卡片按轻量 Markdown 渲染：`**粗体**`、`#` 标题、`| 表格 |`（含表头）、```` ``` ```` 代码块、有序/无序列表、`>` 引用、行内代码，并自动解码 `&nbsp;` 等实体；渲染前先 HTML 转义防 XSS，解析失败回退纯文本（复制按钮复制的仍是原始文本）。原生错误行（橙色 ⓘ / 原生「重试」）会被卡片就近清扫并周期性清理历史残留；Word 端已实机验证完全清除，Excel 面板因 DOM 层级差异可能残留一处（后续按面板结构定制）。
+
 ## 安全与隐私
 
 **Q20. 我的文档内容会离开本机吗？**
