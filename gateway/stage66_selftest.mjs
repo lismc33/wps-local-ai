@@ -96,6 +96,12 @@ if (typeof parseFn === "function") {
   assert(Array.isArray(t4) && t4.length === 0, "C7 空输入返回空数组");
   const t5 = parseFn("J1:J9 填入如下：\n```text\n产品卖点\n稳定接入\n```\n| 单元格 | 卖点 |\n| --- | --- |\n| J1 | 产品卖点 |\n| J2 | 稳定接入，低成本快速部署 |\n| J3 | 高性能扩展，适配企业级应用 |");
   assert(Array.isArray(t5) && t5.length === 2 && t5[0] === "稳定接入，低成本快速部署" && t5[1] === "高性能扩展，适配企业级应用" && !JSON.stringify(t5).includes("J1") && !JSON.stringify(t5).includes("J2"), "C7b Markdown 表格首列单元格坐标(J1..J9)剥离且过滤 J1 表头行");
+  const t6 = parseFn("J1:J9 填入内容如下（制表符分隔，可直接粘贴到 J1）：\n\n```tsv\n产品卖点\n稳定接入，低成本快速部署\n高性能扩展，支撑关键业务\n多格式精准解析，自动结构化\n高性能扩展，支撑关键业务\n本地离线识别，数据不出域\n多格式精准解析，自动结构化\n稳定接入，低成本快速部署\n高性能扩展，支撑关键业务\n```\n\n| 产品名称 | 产品卖点 |\n| --- | --- |\n| 智能网关标准版 | 稳定接入，低成本快速部署 |\n| 智能网关专业版 | 高性能扩展，支撑关键业务 |\n| 文档解析插件 | 多格式精准解析，自动结构化 |\n| 离线OCR组件 | 本地离线识别，数据不出域 |");
+  assert(Array.isArray(t6) && t6.length === 8 && t6[0] === "稳定接入，低成本快速部署" && t6.every((x) => !x.includes("\t")), "C7c 单列 tsv 代码块(8行)不被尾部2列汇总表覆盖且不溢出到 K 列");
+  const t7 = parseFn("| 产品名称 | 产品卖点 |\n| --- | --- |\n| 智能网关标准版 | 稳定接入，低成本快速部署 |\n| 智能网关专业版 | 高性能扩展，支撑关键业务 |", "在 J 列生成每个产品的简短中文卖点");
+  assert(Array.isArray(t7) && t7.length === 2 && t7[0] === "稳定接入，低成本快速部署" && t7[1] === "高性能扩展，支撑关键业务" && t7.every((x) => !x.includes("\t")), "C7d 单列目标(prompt 含 J 列)下 2 列 Markdown 表仅取目标列，不拼 TAB 溢出");
+  const t8 = parseFn("```tsv\nJ1\t产品卖点\nJ2\t稳定接入，低成本快速部署\nJ3\t高性能扩展，支撑关键业务\n```", "填入 J 列");
+  assert(Array.isArray(t8) && t8.length === 2 && t8[0] === "稳定接入，低成本快速部署" && t8[1] === "高性能扩展，支撑关键业务" && t8.every((x) => !x.includes("\t")), "C7e tsv 代码块含坐标列时自动剥离并滤除表头，保持单列");
 }
 assert(et.includes("写入选区("), "C8 卡片新增「写入选区」按钮（与复制/重试同组）");
 assert(et.includes("确认覆盖"), "C9 覆盖确认按钮（needConfirm 流程）");
