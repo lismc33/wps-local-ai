@@ -137,6 +137,19 @@
   }
 
   function showMsg(el, kind, text) { el.className = "msg show " + kind; el.textContent = String(text || ""); }
+
+  /* stage66 (W-19): poll the published Word deep-think toggle state and forward it
+   * to the lingxi page (parent) so the local-chat bridge can attach deepThink. */
+  var dshLastDeepThink = null;
+  setInterval(function () {
+    apiFetch("/api/wps/deep-think").then(function (res) {
+      var j = res.json || {};
+      var on = Boolean(j.ok && j.wordDeepThink);
+      if (on === dshLastDeepThink) return;
+      dshLastDeepThink = on;
+      notifyParent({ type: "dsh-word-deep-think", on: on });
+    }).catch(function () { /* gateway unreachable */ });
+  }, 2000);
   function hideMsg(el) { el.className = "msg"; el.textContent = ""; }
 
   function apiFetch(path, opts) {

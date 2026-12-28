@@ -8,7 +8,7 @@ import assert from "node:assert";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const netJs = await readFile(join(ROOT, "hook", "stage31_network.js"), "utf8");
-assert.ok(netJs.includes("__DSH_LX_BRIDGE_V65__"), "bridge bumped to v65 marker");
+assert.ok(netJs.includes("__DSH_LX_BRIDGE_V65__") || netJs.includes("__DSH_LX_BRIDGE_V66__"), "bridge bumped to v65+ marker");
 assert.ok(netJs.includes("__DSH_LX_BRIDGE_V4__"), "v62 static contract kept");
 assert.ok(netJs.includes("isGarbledText"), "garbled filter kept");
 assert.ok(netJs.includes("cleanupNativeErrorRow"), "native error cleanup kept");

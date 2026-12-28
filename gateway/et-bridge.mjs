@@ -7,7 +7,58 @@
 //   - /office/v5/ai/ingress/privilege/{auth, privilege_query, use_ai_privilege}
 
 import { gunzipSync, gzipSync } from "node:zlib";
+import { spawn } from "node:child_process";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { computeContentMd5, decodeV2Request, encryptV2Payload } from "./v2-crypto.mjs";
+
+const HERE = join(fileURLToPath(new URL(".", import.meta.url)), "..");
+const ET_WRITE_RANGE_PS = join(HERE, "gateway", "et-write-range.ps1");
+
+/** stage66 (E-06): 通过 PowerShell COM（ROT 绑定已打开的工作簿）把值写入当前选区起始单元格。
+ * payload: {"values":["..."],"force":bool}；stdin 传入，stdout 返回单行 JSON。 */
+function runEtWriteRange(payload) {
+  return new Promise((resolve) => {
+    const ps = process.env.DSH_POWERSHELL || "powershell.exe";
+    let settled = false;
+    let out = "";
+    let errText = "";
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { child.kill(); } catch { /* ignore */ }
+      resolve(value);
+    };
+    let child;
+    const timer = setTimeout(() => finish({ ok: false, error: "写回通道超时（20s）" }), 20000);
+    try {
+      child = spawn(ps, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ET_WRITE_RANGE_PS], {
+        windowsHide: true,
+        stdio: ["pipe", "pipe", "pipe"]
+      });
+    } catch (e) {
+      return finish({ ok: false, error: `写回通道启动失败：${String(e.message || e).slice(0, 160)}` });
+    }
+    child.stdout.on("data", (d) => { out += d; });
+    child.stderr.on("data", (d) => { errText += d; });
+    child.on("error", (e) => finish({ ok: false, error: `写回通道启动失败：${String(e.message || e).slice(0, 160)}` }));
+    child.on("close", () => {
+      const line = String(out || "").trim().split(/\r?\n/).pop() || "";
+      try {
+        finish(JSON.parse(line));
+      } catch {
+        finish({ ok: false, error: `写回通道返回异常：${(errText || out || "empty").slice(0, 200)}` });
+      }
+    });
+    try {
+      child.stdin.write(payload);
+      child.stdin.end();
+    } catch (e) {
+      finish({ ok: false, error: `写回通道 stdin 失败：${String(e.message || e).slice(0, 160)}` });
+    }
+  });
+}
 
 const TABLE_CACHE = new Map();
 const MAX_TABLE_CACHE = 50;
@@ -23,6 +74,7 @@ export function isEtAiPath(pathname) {
     pathname.startsWith("/office/v5/ai/ingress/privilege/") ||
     pathname === "/office/v5/ai/aigc/completions/intention" ||
     pathname === "/api/et/batch-generate" ||
+    pathname === "/api/et/write-selection" ||
     pathname.startsWith("/api/v2/")
   );
 }
@@ -1012,6 +1064,22 @@ export async function handleEtAi(req, res, pathname, deps) {
     } catch (error) {
       return deps.sendJson(res, 200, { ok: false, error: `本地模型批量生成失败：${error.message}` });
     }
+  }
+
+  /* ---------- stage66 (E-06): 批量生成结果一键写入选区（经 WPS ET COM，ROT 绑定已打开工作簿） ---------- */
+  if (pathname === "/api/et/write-selection") {
+    const values = Array.isArray(body?.values) ? body.values.map((v) => String(v ?? "")) : [];
+    const force = Boolean(body?.force);
+    if (!values.length) return deps.sendJson(res, 200, { ok: false, error: "没有可写入的内容（解析结果为空）" });
+    if (values.length > 5000) return deps.sendJson(res, 200, { ok: false, error: "写入内容行数超过上限 5000" });
+    const result = await runEtWriteRange(JSON.stringify({ values, force }));
+    console.log(
+      `[et-write-selection] ok=${Boolean(result?.ok)} target=${result?.target || "-"} written=${Number(result?.written || 0)} needConfirm=${Boolean(result?.needConfirm)} force=${force}${result?.error ? ` error=${String(result.error).slice(0, 120)}` : ""}`
+    );
+    if (typeof deps.recordLastReply === "function" && result?.ok) {
+      deps.recordLastReply(`E-06 写入选区 ${result.written} 行到 ${result.target}`, "et-write-selection");
+    }
+    return deps.sendJson(res, 200, result);
   }
 
   if (

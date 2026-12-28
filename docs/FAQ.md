@@ -188,3 +188,7 @@ install.bat uninstall
 
 **Q30. 想采集权益 / 加密 / 上传的诊断数据？**
 带 `DSH_ENT_DIAG=1`、`DSH_ENT_DIAG2=1` 启动（只读探针，不改返回值），日志在 `hook\stage24_rewrite_<pid>.log`。排查完请关闭；常态运行不要开。
+
+**Q31. Word「深度思考」与 Excel「批量生成 → 写入选区」如何使用？**
+- **Word 深度思考（W-19）**：开启后右侧 lingxi 面板会在请求 `/api/lingxi/local-chat` 时携带 `deepThink: true`，并在本地回答卡片顶部显示「深度思考」徽标；若需通过接口同步状态，可调用 `POST http://127.0.0.1:8788/api/wps/deep-think/set`（`{"word":true/false}`），状态有效窗为 6 小时。
+- **Excel 批量生成写入选区（E-06）**：在 Excel 中先选中目标单元格区域（如 `J2:J9`），打开「WPS AI → 批量生成」输入需求；本地回复卡片生成后点击卡片底部「写入选区(N)」按钮即可通过本地 COM 写入当前选区。若选区已有内容，卡片会提示非空单元格数量并给出「确认覆盖」按钮；写回后可直接按 `Ctrl+Z` 撤销。若提示 COM 不可用或无选区，请先点击表格确认有活动选区再重试。

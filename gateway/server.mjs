@@ -1877,6 +1877,60 @@ async function apiLingxiLocalChat(req, res) {
   }
 }
 
+/* ---------- stage66 (W-19): Word「深度思考」开关状态桥接到 lingxi 面板 ----------
+ * 原生 Qt Ribbon 开关无可被动观测的状态落点（stage66 实测：注册表/文件/遥测/COM/UIA/网络均无痕迹，
+ * 像素分类受 ClearType 次像素与动态布局干扰不可靠）。因此状态经由发布文件
+ * hook/deep_think_state.json（由切换脚本在成功切换 Ribbon 开关后写入）发布，
+ * lingxi 面板桥接层（config-ui.html embed iframe）每 2s 轮询本端点并以 postMessage
+ * 推送到 lingxi 页面，lingxiLocalBridge 在 /api/lingxi/local-chat 请求中携带 deepThink。
+ */
+const DEEP_THINK_STATE_PATH = join(import.meta.dirname, "..", "hook", "deep_think_state.json");
+const DEEP_THINK_STATE_TTL_MS = 6 * 3600 * 1000;
+const deepThinkCache = { at: 0, data: { ok: true, wordDeepThink: false, source: "none" }, lastLogged: null, lastPollLog: 0 };
+
+async function readDeepThinkState() {
+  const now = Date.now();
+  if (now - deepThinkCache.lastPollLog > 10000) {
+    deepThinkCache.lastPollLog = now;
+    try { console.log(`[wps-deep-think] poll GET (state=${deepThinkCache.data?.wordDeepThink ? 1 : 0})`); } catch { /* ignore */ }
+  }
+  if (deepThinkCache.data && now - deepThinkCache.at < 1200) return deepThinkCache.data;
+  let published = null;
+  try {
+    const txt = await readFile(DEEP_THINK_STATE_PATH, "utf8");
+    const j = JSON.parse(txt);
+    if (j && typeof j.on === "boolean" && Number(j.ts) > 0 && now - Number(j.ts) < DEEP_THINK_STATE_TTL_MS) {
+      published = { on: j.on, ts: Number(j.ts) };
+    }
+  } catch { /* no state file yet */ }
+  const data = {
+    ok: true,
+    wordDeepThink: Boolean(published && published.on),
+    source: published ? "published" : "none",
+    published: published ? { on: published.on, ageMs: now - published.ts } : null
+  };
+  deepThinkCache.data = data;
+  deepThinkCache.at = now;
+  if (data.wordDeepThink !== deepThinkCache.lastLogged) {
+    deepThinkCache.lastLogged = data.wordDeepThink;
+    try { console.log(`[wps-deep-think] word=${data.wordDeepThink ? 1 : 0} source=${data.source}`); } catch { /* ignore */ }
+  }
+  return data;
+}
+
+async function apiWpsDeepThink(req, res) {
+  if (req.method === "POST") {
+    const body = await readJsonSafe(req);
+    const on = Boolean(body?.on);
+    await writeFile(DEEP_THINK_STATE_PATH, JSON.stringify({ on, ts: Date.now() }), "utf8");
+    deepThinkCache.at = 0;
+    try { console.log(`[wps-deep-think] published word=${on ? 1 : 0}`); } catch { /* ignore */ }
+    return sendJson(res, 200, { ok: true, wordDeepThink: on });
+  }
+  const data = await readDeepThinkState();
+  return sendJson(res, 200, data);
+}
+
 async function apiLingxiChat(req, res) {
   const body = await readJson(req);
   const text = String(body.text || "").trim();
@@ -2491,6 +2545,8 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/api/ai-bridge/chat" && req.method === "POST") return await apiBridgeChat(req, res);
     if (pathname === "/api/ai-bridge/status" && req.method === "GET") return sendJson(res, 200, { ok: true, online: bridgeOnline(), lastPollAt: bridgeState.lastPollAt, lastResultAt: bridgeState.lastResultAt, pending: bridgeState.tasks.length, waiters: bridgeState.waiters.length });
     if (pathname === "/api/lingxi/local-chat" && req.method === "POST") return await apiLingxiLocalChat(req, res);
+    if (pathname === "/api/wps/deep-think" && (req.method === "GET" || req.method === "POST")) return await apiWpsDeepThink(req, res);
+    if (pathname === "/api/wps/deep-think/set" && req.method === "POST") return await apiWpsDeepThink(req, res);
     if (pathname === "/api/mindmap/generate" && req.method === "POST") return await apiMindmapGenerate(req, res);
     if (pathname === "/api/lingxi/chat" && req.method === "POST") return await apiLingxiChat(req, res);
     if (pathname === "/api/lingxi/models" && req.method === "GET") return await apiLingxiModels(res);

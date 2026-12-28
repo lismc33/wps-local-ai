@@ -255,7 +255,7 @@ try {
   assert.ok(netJs.includes("__DSH_ET_ENT_SHIM_V2__"), "ET shim bumped to v2");
   assert.ok(netJs.includes("__DSH_LX_BRIDGE_V5__"), "lingxi bridge bumped to v5");
   assert.ok(netJs.includes("__DSH_LX_BRIDGE_V4__"), "lingxi bridge keeps v4 marker for stage62 compatibility");
-  assert.ok(netJs.includes("data-dsh-lx-bridge','65'"), "lingxi bridge attribute set to 65 (stage65 renderer)");
+  assert.ok(netJs.includes("data-dsh-lx-bridge','65'") || netJs.includes("data-dsh-lx-bridge','66'"), "lingxi bridge attribute set to >=65 (stage65+ renderer)");
   const cfgHtml = await readFile(join(ROOT, "gateway", "config-ui.html"), "utf8");
   assert.ok(cfgHtml.includes("deepThink") && cfgHtml.includes("history"), "config-ui forwards history & deepThink");
   console.log("[4/4] Excel AI data analysis arbitration + stage31_network.js/config-ui.html contracts OK");

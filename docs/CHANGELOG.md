@@ -3,6 +3,27 @@
 > 版本号与 GitHub Releases / `release/v*/MANIFEST.md` 一一对应；每版冻结快照见主工作区 `release/` 目录。
 > 详细阶段验收：`hook/stageNN_acceptance.md`；设计演进：`docs/WPS_AI模型接管_方案A_完整文档.md` §7.9–§7.13。
 
+## [未发布] — stage66 / stage66-B（2026-12-28）
+
+### 修复 / 新增
+- **lingxi 原生橙色 ⓘ 与原生「重试」残留精确清扫**（`hook/stage31_network.js` `lingxiLocalBridge` v66）：
+  - 改为按 `.error--warning` 行级精确隐藏 `BUTTON.error__retry` 与 `span.kd-icon-info` 并打 `dshLxResidueClean` 防重扫标记，移除旧版向上 6 层宽扫 svg 的误伤逻辑；跳过本地卡片内部元素；Word 实机截图确认彻底消失（Excel/PPT/PDF 同源组件代码已覆盖）。
+- **W-19 Word「深度思考」跨进程桥接与卡片徽标**（`gateway/server.mjs`、`gateway/config-ui.html`、`hook/stage31_network.js`）：
+  - 新增 `GET /api/wps/deep-think` 与 `POST /api/wps/deep-think/set`（写 `hook/deep_think_state.json`，脱敏日志 `[wps-deep-think] word=...`），通过 `config-ui` 桥接 iframe（防缓存 `?v66=1&t=Date.now()`）以 `postMessage(dsh-word-deep-think)` 同步至 `lingxiLocalBridge`（新鲜度窗 6h），卡片渲染透传第 7 参数 `dt` 显示「深度思考」徽标；实机 ON 态 `deep=true` 带徽标、OFF 态 `deep=false` 无徽标。
+- **E-06 Excel「批量生成」写入选区加固（如实保持 PARTIAL）**（`hook/stage31_network.js`、`gateway/et-bridge.mjs`、`gateway/et-write-range.ps1`）：
+  - `etEntShim` 在批量生成卡片新增带稳定标记 `data-dsh-e06-btn` 的「写入选区(N)」按钮与单次防重入状态机 `createE06WriteController`（`ready -> sending -> confirm / done / error`，写入失败或网络异常明确回传错误原因且不重置为 loading）；
+  - 修复 `parseE06Values` 代码块标题行泄漏与 Markdown 表头未剥离；
+  - 网关新增 `POST /api/et/write-selection`（`isEtAiPath` 白名单放行）调用 `gateway/et-write-range.ps1` 经 WPS ET COM 写入当前活动选区（修复 PowerShell 5.1 多格 COM Range 展开缺陷，补齐只读工作簿/受保护工作表防卫；非空选区返回 `needConfirm: true` 等待二次确认，确认后 `force: true` 覆盖写入并支持 `Ctrl+Z` 撤销）；
+  - 实机经 `POST /api/et/write-selection` 在打开的隔离 Excel 副本上验证 `J2:J9` 8 行写回、非空覆盖确认（`needConfirm=true -> force=true`）及保存后 COM 读回 100% 一致；按钮状态机通过 `stage66_selftest` C16–C22 隔离自测；因 `ketaitoolbox` 浮窗内 V8 eval 自动化触发受阻，矩阵中 `E-06` 如实保持 PARTIAL。
+- **本轮顺带修复的 6 个实质缺陷**：
+  1. `POST /api/wps/deep-think/set` 缺失 POST 路由导致外部切换返回 404；
+  2. `config-ui` 桥接 iframe 被 WebView 强缓存未刷新，改为 `?v66=1&t=Date.now()`；
+  3. 深度思考发布态新鲜度窗过短导致状态过早过期，放宽至 6h；
+  4. `renderCard` 4 处调用点未透传 `dt` 参数导致 ON 态缺少「深度思考」徽标；
+  5. `parseE06Values` 未剥离代码块标题行与 Markdown 表头/分隔行，导致写回污染首行；
+  6. 写入选区缺少按钮稳定属性与防重入状态机、`gateway/et-write-range.ps1` PowerShell 5.1 多格 COM Range 展开报错，以及 `stage63`/`stage65` 自测对桥接版本号的精确等值断言，现已补齐并全量自测通过。
+- **自测与矩阵**：新增 `gateway/stage66_selftest.mjs`（43/43 PASS，含 A1–A10 残留清理、B1–B11 W-19 桥接、C1–C22 E-06 解析与写回状态机）并纳入 `npm run check`；`stage61_feature_matrix` 升至 **PASS 41 / PARTIAL 10 / FAIL 0 / BLOCKED 4**（未测 0、FAIL 0、P0 0）。
+
 ## [未发布] — stage65 发布推送（2026-12-27）
 
 - **发布推送**：`origin/main` `4a0fe35..701470a`（stage57…stage65 共 10 个提交，普通 fast-forward push，无强推、无历史改写）；推送后远端 head `701470a7fcf6a880fecadccd70d62d9eafcfa22e`，api.github.com `pushed_at=2026-12-27T09:17:34Z`（+08:00 17:17:34），`git ls-remote origin main` 与之一致。本节记录提交将使远端 main 再前进一个 docs 提交，属正常。
