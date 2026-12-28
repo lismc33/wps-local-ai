@@ -148,13 +148,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File hook\verify-after-upgrade.ps
 
 **本地全量可用（经本机 OpenAI 兼容模型）**：
 - Word：AI 校对/公文校对/英文校对、全文总结、文档问答（多轮）、帮我写/帮我改/扩写/续写/缩写/润色/更正式、全文润色、AI 文档脑图、历史会话；
-- Excel：AI 表格助手、AI 写公式、AI 条件格式、快速问答、AI 数据分析、`=WPSAI()`/`=WPSAI.TRANSLATE()` 函数、AI 填充、深度思考；
+- Excel：AI 表格助手、AI 写公式、AI 条件格式、快速问答、AI 数据分析、批量生成（选区感知 + 内联预览 + 空选区自动填入与撤销）、`=WPSAI()`/`=WPSAI.TRANSLATE()` 函数、AI 填充、深度思考；
 - PPT：帮我写/单页正文、AI 检查校对、演讲备注（写回）、lingxi 大纲生成；
 - PDF：全文总结（含扫描件离线 OCR）、AI 目录、AI 关键信息、文档问答、AI 文档脑图、AI 朗读（系统声线）、历史会话；四端 lingxi 面板本地卡片（Markdown 渲染）。
 
 **需云端账号 / 本项目未接管（会跳转或依赖 WPS 官方云服务）**：
 - 三端「文档生成 PPT / AI 生成 PPT」（跳转 `aippt.wps.cn` 独立云站点）；Word「AI 排版」一键排版（云端排版引擎）；PDF「全文翻译」（云端翻译权益）；AI 语音笔记（云端 ASR）与 AI 总结生图（云端文生图）；PPT「AI 推荐素材」（需实名认证）。
-- **部分支持**：Excel「AI 分列」（本地模型已出结果、WPS 闭源预览控件不渲染，改用原生分列或 `=WPSAI()`）；Excel「批量生成」（浮窗返回本地模型文本卡片，原生多格直写未开放，写回用 `=WPSAI()` 下拉或「AI 填充」）。
+- **部分支持**：Excel「AI 分列」（本地模型已出结果、WPS 闭源预览控件不渲染，改用原生分列或 `=WPSAI()`）。
 
 **排障速查**：浮窗提示「网络异常，请检查网络后重试」/「模型调用失败：fetch failed」时，先确认本机模型代理（如 Agent2API `127.0.0.1:3065`）在线，自检：`POST http://127.0.0.1:8788/api/config/test` 返回 `ok:true` 即上游可用；详见 [FAQ Q19b](docs/FAQ.md)。
 

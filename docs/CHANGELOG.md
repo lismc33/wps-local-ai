@@ -3,6 +3,17 @@
 > 版本号与 GitHub Releases / `release/v*/MANIFEST.md` 一一对应；每版冻结快照见主工作区 `release/` 目录。
 > 详细阶段验收：`hook/stageNN_acceptance.md`；设计演进：`docs/WPS_AI模型接管_方案A_完整文档.md` §7.9–§7.13。
 
+## [未发布] — stage66-D（2026-12-28）
+
+### 升级 / 修复
+- **E-06 Excel「批量生成」升级为「选区感知 + 强结构化输出 + 一步落表 + 可撤销 + 浮窗内联预览」**：
+  - **选区信息只读端点（A1）**：新增 `gateway/et-selection-info.ps1`（ASCII-only + CRLF）与 `GET /api/et/selection`，只读返回当前活动 WPS ET 选区的 `{ ok, sheet, address, row0, col0, rows, cols, isEmpty, header, refColumns }`（左侧紧邻 1~2 列作参考列、每条截断 40 字、>500 行熔断保护），日志脱敏 `[et-selection] sheet=... addr=... rows=... cols=... empty=...`。
+  - **强结构化输出与严格解析（A2）**：`etEntShim` 在批量生成前先拉取 `/api/et/selection`，把选区维度与参考列注入 prompt 并传 `selection: { rows, cols, address, sheet, isEmpty, refColumns }` 给 `/api/v2/chat/completion`，网关侧同步强化系统提示词并回带 `expected: { rows, cols }`；多列契约固定为二维数组 `matrix: [[...]]`（单列 `values: [...]`）；解析顺序调整为「严格 JSON → TSV/逐行 → Markdown 表格」，且 **`cols === 1` 时禁止 Markdown 表格解析**（根除 8 行 1 列误解析为 4 行 2 列外溢 K 列）；行数超出按选区行数截断并提示、行数不足直接报错不写。
+  - **严格选区写回与撤销（A3）**：`gateway/et-write-range.ps1` 新增 `mode: "selection"|"grid"`、`rows`、`cols`、`strict`、`dryRun` 与写前 `snapshot`（存 `.cache/et-snapshots/`），`mode=selection && strict` 严格按当前选区尺寸落表绝不外溢；新增 `gateway/et-undo.ps1` 与 `POST /api/et/undo`（优先 `Application.Undo`，失败按 `snapshot` 原值回写，日志 `[et-undo] ok=true mode=app|snapshot`）。
+  - **一步落表、内联预览与状态机（A4）**：卡片渲染三列内联预览表（行号 / 列 / 将写入值，最多 10 行 + 共 N 行）与「全部接受」「放弃」「写入选区」按钮及「自动填入空选区」开关（存 `localStorage`）；空选区且行数匹配时生成完成后 800ms 自动 single-shot 落表并展示「撤销」按钮，非空选区不自动写、点「全部接受」走 `needConfirm/force` 覆盖确认；`createE06WriteController` 扩展 `auto` / `undone` 状态并完全兼容 66-B/66-C 的 `data-dsh-e06-btn` 与单次防重入语义。
+  - **双 completion 去重与自测（A5）**：`etEntShim` 增加 600ms 提交防抖窗口与 `keydown` `preventDefault`，记录 `[et-toolbox] submit src=enter|button`，消除一次回车/点击触发两条 `/api/v2/chat/completion`；新增 `gateway/stage66d_selftest.mjs`（29/29 PASS，纯 mock stdin/stdout 不连真实 COM），纳入 `npm run check`。
+- **实机验证与回归**：在隔离副本 `hook/stage66_shots/stage66d_excel_sales_copy.xlsx` 实机验证 `J2:J9` 空选区 8 格一步落表（K 列 0 写入、COM 读回 8/8 与卡片一致）、一键撤销恢复空、非空选区覆盖确认（`needConfirm=true -> force=true`）；全量回归（`npm run check` 及 13 套专项自测 + `verify-after-upgrade.ps1` `VERDICT: OK` + `start-hook.bat status` 0 告警 `consistency: OK`）全绿。
+
 ## [未发布] — stage66-C（2026-12-28）
 
 ### 实机闭环与小修

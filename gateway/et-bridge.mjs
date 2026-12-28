@@ -14,10 +14,15 @@ import { computeContentMd5, decodeV2Request, encryptV2Payload } from "./v2-crypt
 
 const HERE = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const ET_WRITE_RANGE_PS = join(HERE, "gateway", "et-write-range.ps1");
+const ET_SELECTION_INFO_PS = join(HERE, "gateway", "et-selection-info.ps1");
+const ET_UNDO_PS = join(HERE, "gateway", "et-undo.ps1");
+let LAST_SNAPSHOT_ID = "";
 
-/** stage66 (E-06): 通过 PowerShell COM（ROT 绑定已打开的工作簿）把值写入当前选区起始单元格。
- * payload: {"values":["..."],"force":bool}；stdin 传入，stdout 返回单行 JSON。 */
-function runEtWriteRange(payload) {
+function getEtSnapshotDir() {
+  return process.env.DSH_ET_SNAPSHOT_DIR || join(HERE, ".cache", "et-snapshots");
+}
+
+function runEtPsScript(scriptPath, payload, label, timeoutMs = 20000) {
   return new Promise((resolve) => {
     const ps = process.env.DSH_POWERSHELL || "powershell.exe";
     let settled = false;
@@ -31,33 +36,72 @@ function runEtWriteRange(payload) {
       resolve(value);
     };
     let child;
-    const timer = setTimeout(() => finish({ ok: false, error: "写回通道超时（20s）" }), 20000);
+    const timer = setTimeout(() => finish({ ok: false, error: `${label}超时（${Math.round(timeoutMs / 1000)}s）` }), timeoutMs);
     try {
-      child = spawn(ps, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ET_WRITE_RANGE_PS], {
+      child = spawn(ps, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath], {
         windowsHide: true,
         stdio: ["pipe", "pipe", "pipe"]
       });
     } catch (e) {
-      return finish({ ok: false, error: `写回通道启动失败：${String(e.message || e).slice(0, 160)}` });
+      return finish({ ok: false, error: `${label}启动失败：${String(e.message || e).slice(0, 160)}` });
     }
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { errText += d; });
-    child.on("error", (e) => finish({ ok: false, error: `写回通道启动失败：${String(e.message || e).slice(0, 160)}` }));
+    child.on("error", (e) => finish({ ok: false, error: `${label}启动失败：${String(e.message || e).slice(0, 160)}` }));
     child.on("close", () => {
       const line = String(out || "").trim().split(/\r?\n/).pop() || "";
       try {
         finish(JSON.parse(line));
       } catch {
-        finish({ ok: false, error: `写回通道返回异常：${(errText || out || "empty").slice(0, 200)}` });
+        finish({ ok: false, error: `${label}返回异常：${(errText || out || "empty").slice(0, 200)}` });
       }
     });
     try {
-      child.stdin.write(payload);
+      if (payload !== undefined && payload !== null) child.stdin.write(String(payload));
       child.stdin.end();
     } catch (e) {
-      finish({ ok: false, error: `写回通道 stdin 失败：${String(e.message || e).slice(0, 160)}` });
+      finish({ ok: false, error: `${label} stdin 失败：${String(e.message || e).slice(0, 160)}` });
     }
   });
+}
+
+/** stage66/66-D (E-06): 通过 PowerShell COM（ROT 绑定已打开的工作簿）把值写入当前选区。 */
+function runEtWriteRange(payload) {
+  return runEtPsScript(ET_WRITE_RANGE_PS, payload, "写回通道", 20000);
+}
+
+/** stage66-D (A1): 只读 COM 获取当前选区维度与参考列。 */
+function runEtSelectionInfo() {
+  return runEtPsScript(ET_SELECTION_INFO_PS, "", "选区读取通道", 15000);
+}
+
+/** stage66-D (A3): 优先 Application.Undo，失败按 snapshot 回写。 */
+function runEtUndo(payload) {
+  return runEtPsScript(ET_UNDO_PS, payload, "撤销通道", 15000);
+}
+
+/** stage66-D (A2): 构造带选区维度锁定的批量生成强约束系统提示。 */
+export function buildSelectionSystemPrompt(sel) {
+  const rows = Number(sel?.rows || 0);
+  const cols = Number(sel?.cols || 0);
+  const addr = String(sel?.address || "").trim();
+  if (!(rows > 0 && cols > 0)) return "";
+  if (cols === 1) {
+    return [
+      "你是 WPS 表格 AI 批量生成引擎（严格结构化单列模式）。",
+      `当前目标选区${addr ? ` ${addr}` : ""}，共 ${rows} 行 1 列。`,
+      '你必须只返回严格合法的 JSON 对象，不要任何解释、Markdown、代码块围栏、表格或单元格坐标，格式：',
+      '{"summary":"不超过30字的中文说明","values":["第1行结果","第2行结果"]}',
+      `硬性约束：values 数组长度必须正好为 ${rows}，顺序与选区行一一对应；每项为不超过 40 字的纯文本；禁止 Markdown、竖线表格、坐标（如 J1/J2）、序号或换行；不确定时用空字符串 "" 占位，绝不可改变数组长度。`
+    ].join("\n");
+  }
+  return [
+    "你是 WPS 表格 AI 批量生成引擎（严格结构化多列模式）。",
+    `当前目标选区${addr ? ` ${addr}` : ""}，共 ${rows} 行 ${cols} 列。`,
+    '你必须只返回严格合法的 JSON 对象，不要任何解释、Markdown、代码块围栏、表格或单元格坐标，格式：',
+    '{"summary":"不超过30字的中文说明","matrix":[["第1行第1列","第1行第2列"]]}',
+    `硬性约束：matrix 必须是二维数组，正好 ${rows} 行、每行正好 ${cols} 列，顺序与选区一一对应；每格为不超过 40 字的纯文本；禁止 Markdown、坐标或序号；不确定时用空字符串 "" 占位，绝不可改变行列数。`
+  ].join("\n");
 }
 
 const TABLE_CACHE = new Map();
@@ -75,6 +119,8 @@ export function isEtAiPath(pathname) {
     pathname === "/office/v5/ai/aigc/completions/intention" ||
     pathname === "/api/et/batch-generate" ||
     pathname === "/api/et/write-selection" ||
+    pathname === "/api/et/selection" ||
+    pathname === "/api/et/undo" ||
     pathname.startsWith("/api/v2/")
   );
 }
@@ -725,6 +771,22 @@ export async function handleEtAi(req, res, pathname, deps) {
       const condQuestion = String(body?.biz_body?.biz_params?.question || body?.biz_body?.biz_params?.question_content || body?.biz_body?.function_parameters?.questionContent || userPrompt || "大于50标红");
       const condSpec = isCondFmtTask ? parseCondFmtSpec(condQuestion, condTableCtx) : null;
 
+      if (body?.submit_src) {
+        const cleanSrc = String(body.submit_src).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24) || "unknown";
+        console.log(`[et-toolbox] submit src=${cleanSrc}`);
+      }
+      const reqSelection =
+        body?.selection && Number(body.selection.rows) > 0 && Number(body.selection.cols) > 0
+          ? {
+              rows: Math.min(500, Math.floor(Number(body.selection.rows))),
+              cols: Math.min(100, Math.floor(Number(body.selection.cols))),
+              address: String(body.selection.address || "").slice(0, 32)
+            }
+          : null;
+      const selectionSysPrompt = (!isCondFmtTask && !isFormulaTask && reqSelection)
+        ? buildSelectionSystemPrompt(reqSelection)
+        : "";
+
       const messages = isCondFmtTask
         ? [
             {
@@ -761,13 +823,13 @@ export async function handleEtAi(req, res, pathname, deps) {
                   content: String(h?.content || "").trim().slice(0, 1500)
                 }))
                 .filter((h) => h.role && h.content);
+              const baseSys = selectionSysPrompt || (
+                isDeepThink
+                  ? "你是 WPS 表格 AI 助手（深度思考模式）。请结合给定的真实表格数据，先梳理关键计算步骤，再给出准确、结构化的中文分析结论与具体数值。"
+                  : "你是 WPS 表格 AI 助手。请结合给定的真实表格数据，用简洁、准确、结构化的中文回答用户问题，给出真实汇总数值。"
+              );
               return [
-                {
-                  role: "system",
-                  content: isDeepThink
-                    ? "你是 WPS 表格 AI 助手（深度思考模式）。请结合给定的真实表格数据，先梳理关键计算步骤，再给出准确、结构化的中文分析结论与具体数值。"
-                    : "你是 WPS 表格 AI 助手。请结合给定的真实表格数据，用简洁、准确、结构化的中文回答用户问题，给出真实汇总数值。"
-                },
+                { role: "system", content: baseSys },
                 ...histMsgs,
                 { role: "user", content: [tableStr ? `表格上下文：\n${tableStr}` : "", userPrompt || "请分析当前表格数据"].filter(Boolean).join("\n\n") }
               ];
@@ -902,6 +964,7 @@ export async function handleEtAi(req, res, pathname, deps) {
         formula_res: formulaOut ? formulaOut.formula : "",
         explain: explainText,
         recommendations: formulaOut ? [formulaOut] : [],
+        ...(reqSelection ? { expected: { rows: reqSelection.rows, cols: reqSelection.cols } } : {}),
         ...(isCondFmtTask
           ? {
               msg_content: condFmtMacroOutput,
@@ -1018,25 +1081,29 @@ export async function handleEtAi(req, res, pathname, deps) {
     }, 0, "ok", ""));
   }
 
-  /* ---------- stage64: E-06 Excel AI 批量生成直连端点（经 callModelLogged） ---------- */
+  /* ---------- stage64/66-D: E-06 Excel AI 批量生成直连端点（经 callModelLogged） ---------- */
   if (pathname === "/api/et/batch-generate") {
     const prompt = String(body?.prompt || "").trim();
     const headers = Array.isArray(body?.headers) ? body.headers : [];
     const rows = Array.isArray(body?.rows) ? body.rows : [];
     const targetCol = String(body?.targetCol || "").trim();
+    const selObj =
+      body?.selection && Number(body.selection.rows) > 0 && Number(body.selection.cols) > 0
+        ? { rows: Math.min(500, Math.floor(Number(body.selection.rows))), cols: Math.min(100, Math.floor(Number(body.selection.cols))), address: String(body.selection.address || "") }
+        : (rows.length > 0 ? { rows: rows.length, cols: 1, address: "" } : null);
     const tableCtx = rows.length
       ? JSON.stringify({ headers, rows }).slice(0, 6000)
       : getLatestEtTableContext(15 * 60 * 1000).slice(0, 6000);
-    const batchMsgs = [
-      {
-        role: "system",
-        content: [
+    const sysContent = selObj
+      ? buildSelectionSystemPrompt(selObj)
+      : [
           "你是 WPS 表格 AI 批量生成引擎。请根据用户指令和表格每行数据，为每一行生成对应的结果值。",
           "只返回合法 JSON 对象，格式：",
           '{"summary":"简短中文说明","targetCol":"目标列字母或列名","values":["第1行结果","第2行结果"]}',
-          "要求：values 数组长度必须与数据行数一致，每项为纯文本结果，不要包含多余 Markdown。"
-        ].join("\n")
-      },
+          "要求：values 数组长度必须与数据行数一致，每项为纯文本结果，禁止 Markdown、表格、坐标或序号。"
+        ].join("\n");
+    const batchMsgs = [
+      { role: "system", content: sysContent },
       {
         role: "user",
         content: [
@@ -1049,7 +1116,12 @@ export async function handleEtAi(req, res, pathname, deps) {
     try {
       const out = await askLocalModel(deps, batchMsgs, { rawText: true });
       const parsed = parseJsonLoose(out.reply);
-      const values = Array.isArray(parsed?.values) ? parsed.values.map((v) => String(v ?? "")) : [];
+      const matrix = Array.isArray(parsed?.matrix)
+        ? parsed.matrix.map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? "")) : [String(r ?? "")]))
+        : null;
+      const values = matrix
+        ? matrix.map((r) => r.join("\t"))
+        : (Array.isArray(parsed?.values) ? parsed.values.map((v) => String(v ?? "")) : []);
       const summary = String(parsed?.summary || out.reply || "已完成批量生成").trim();
       if (typeof deps.recordLastReply === "function") {
         deps.recordLastReply(summary, "et-batch");
@@ -1059,26 +1131,74 @@ export async function handleEtAi(req, res, pathname, deps) {
         model: out.modelName,
         summary,
         targetCol: String(parsed?.targetCol || targetCol || ""),
-        values
+        values,
+        ...(matrix ? { matrix } : {}),
+        ...(selObj ? { expected: { rows: selObj.rows, cols: selObj.cols } } : {})
       });
     } catch (error) {
       return deps.sendJson(res, 200, { ok: false, error: `本地模型批量生成失败：${error.message}` });
     }
   }
 
-  /* ---------- stage66 (E-06): 批量生成结果一键写入选区（经 WPS ET COM，ROT 绑定已打开工作簿） ---------- */
+  /* ---------- stage66-D (A1): 只读 COM 获取当前选区维度与参考列 ---------- */
+  if (pathname === "/api/et/selection") {
+    const selRunner = typeof deps.runEtSelectionInfo === "function" ? deps.runEtSelectionInfo : runEtSelectionInfo;
+    const result = await selRunner();
+    console.log(
+      `[et-selection] sheet=${result?.sheet || "-"} addr=${result?.address || "-"} rows=${Number(result?.rows || 0)} cols=${Number(result?.cols || 0)} empty=${Boolean(result?.isEmpty)}${result?.error ? ` error=${String(result.error).slice(0, 120)}` : ""}`
+    );
+    return deps.sendJson(res, 200, result);
+  }
+
+  /* ---------- stage66/66-D (E-06): 批量生成结果写入选区（支持 mode=selection&strict、dryRun、snapshot） ---------- */
   if (pathname === "/api/et/write-selection") {
+    const matrix = Array.isArray(body?.matrix)
+      ? body.matrix.map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? "")) : [String(r ?? "")]))
+      : null;
     const values = Array.isArray(body?.values) ? body.values.map((v) => String(v ?? "")) : [];
     const force = Boolean(body?.force);
-    if (!values.length) return deps.sendJson(res, 200, { ok: false, error: "没有可写入的内容（解析结果为空）" });
-    if (values.length > 5000) return deps.sendJson(res, 200, { ok: false, error: "写入内容行数超过上限 5000" });
-    const result = await runEtWriteRange(JSON.stringify({ values, force }));
-    console.log(
-      `[et-write-selection] ok=${Boolean(result?.ok)} target=${result?.target || "-"} written=${Number(result?.written || 0)} needConfirm=${Boolean(result?.needConfirm)} force=${force}${result?.error ? ` error=${String(result.error).slice(0, 120)}` : ""}`
-    );
-    if (typeof deps.recordLastReply === "function" && result?.ok) {
-      deps.recordLastReply(`E-06 写入选区 ${result.written} 行到 ${result.target}`, "et-write-selection");
+    const mode = body?.mode === "selection" ? "selection" : "grid";
+    const strict = Boolean(body?.strict);
+    const dryRun = Boolean(body?.dryRun);
+    const reqRows = Number(body?.rows || 0) > 0 ? Math.floor(Number(body.rows)) : 0;
+    const reqCols = Number(body?.cols || 0) > 0 ? Math.floor(Number(body.cols)) : 0;
+    const totalRows = matrix ? matrix.length : values.length;
+    if (!totalRows) return deps.sendJson(res, 200, { ok: false, error: "没有可写入的内容（解析结果为空）" });
+    if (totalRows > 5000) return deps.sendJson(res, 200, { ok: false, error: "写入内容行数超过上限 5000" });
+    const writeRunner = typeof deps.runEtWriteRange === "function" ? deps.runEtWriteRange : runEtWriteRange;
+    const psPayload = {
+      values,
+      ...(matrix ? { matrix } : {}),
+      force,
+      mode,
+      strict,
+      dryRun,
+      ...(reqRows ? { rows: reqRows } : {}),
+      ...(reqCols ? { cols: reqCols } : {}),
+      snapshotDir: getEtSnapshotDir()
+    };
+    const result = await writeRunner(JSON.stringify(psPayload));
+    if (result?.ok && !dryRun && result?.snapshotId) {
+      LAST_SNAPSHOT_ID = String(result.snapshotId);
     }
+    console.log(
+      `[et-write-selection] ok=${Boolean(result?.ok)} mode=${result?.mode || mode} strict=${Boolean(result?.strict ?? strict)} rows=${Number(result?.rows || reqRows || 0)} cols=${Number(result?.cols || reqCols || 0)} target=${result?.target || "-"} written=${Number(result?.written || 0)} needConfirm=${Boolean(result?.needConfirm)} force=${force}${dryRun ? " dryRun=true" : ""}${result?.error ? ` error=${String(result.error).slice(0, 120)}` : ""}`
+    );
+    if (typeof deps.recordLastReply === "function" && result?.ok && !dryRun) {
+      deps.recordLastReply(`E-06 写入选区 ${result.written} 格到 ${result.target}`, "et-write-selection");
+    }
+    return deps.sendJson(res, 200, result);
+  }
+
+  /* ---------- stage66-D (A3): 撤销上次选区写入（优先 Application.Undo，失败回退 snapshot） ---------- */
+  if (pathname === "/api/et/undo") {
+    const snapId = String(body?.snapshotId || LAST_SNAPSHOT_ID || "").replace(/[^a-zA-Z0-9._-]/g, "");
+    const snapPath = snapId ? join(getEtSnapshotDir(), `${snapId}.json`) : "";
+    const undoRunner = typeof deps.runEtUndo === "function" ? deps.runEtUndo : runEtUndo;
+    const result = await undoRunner(JSON.stringify({ snapshotId: snapId, snapshotPath: snapPath }));
+    console.log(
+      `[et-undo] ok=${Boolean(result?.ok)} mode=${result?.mode || "-"} target=${result?.target || "-"}${result?.error ? ` error=${String(result.error).slice(0, 120)}` : ""}`
+    );
     return deps.sendJson(res, 200, result);
   }
 
