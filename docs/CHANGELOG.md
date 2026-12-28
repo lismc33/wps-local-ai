@@ -3,6 +3,15 @@
 > 版本号与 GitHub Releases / `release/v*/MANIFEST.md` 一一对应；每版冻结快照见主工作区 `release/` 目录。
 > 详细阶段验收：`hook/stageNN_acceptance.md`；设计演进：`docs/WPS_AI模型接管_方案A_完整文档.md` §7.9–§7.13。
 
+## [未发布] — stage66-C（2026-12-28）
+
+### 实机闭环与小修
+- **E-06 Excel「批量生成」写入选区实机点击闭环（升级为 PASS）**：
+  - 由操作者在真实 WPS Excel 隔离副本（`stage66c_excel_sales_copy.xlsx`）中打开「批量生成」浮窗并手动点击本地卡片上的「写入选区」按钮，`gateway.log` 实证 `POST /api/et/write-selection -> 200` 与 `[et-write-selection] ok=true target=J2:K5 written=8 needConfirm=false force=false`，卡片进入 `done` 态且无 loading 重置或重复 `/api/v2/chat/completion`，COM 读回并保存复核一致（附注：模型混排 4×2 Markdown 汇总表导致按 4×2 写入 `J2:K5`，列宽约束留作后续选区感知提示词优化）。
+  - `hook/stage31_network.js`：`parseE06Values` 剥离 Markdown 表格首列单元格坐标（`J1..J9` / `第N行`）并过滤 `J1` 表头行；成功横幅文案修正为「已写入 N 个单元格到 ...（Ctrl+Z 可撤销）」。
+  - `gateway/stage66_selftest.mjs`：新增 C7b 坐标列与表头过滤断言（共 44/44 PASS）。
+  - 权威矩阵 `hook/stage61_feature_matrix.{md,json}` 升至 **PASS 42 / PARTIAL 9 / FAIL 0 / BLOCKED 4**（未测 0、FAIL 0、P0 0）。
+
 ## [未发布] — stage66 / stage66-B（2026-12-28）
 
 ### 修复 / 新增

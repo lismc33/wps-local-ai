@@ -94,6 +94,8 @@ if (typeof parseFn === "function") {
   assert(Array.isArray(t3) && t3.length === 4 && t3[0] === "卖点一", "C6 列表符号剥离");
   const t4 = parseFn("");
   assert(Array.isArray(t4) && t4.length === 0, "C7 空输入返回空数组");
+  const t5 = parseFn("J1:J9 填入如下：\n```text\n产品卖点\n稳定接入\n```\n| 单元格 | 卖点 |\n| --- | --- |\n| J1 | 产品卖点 |\n| J2 | 稳定接入，低成本快速部署 |\n| J3 | 高性能扩展，适配企业级应用 |");
+  assert(Array.isArray(t5) && t5.length === 2 && t5[0] === "稳定接入，低成本快速部署" && t5[1] === "高性能扩展，适配企业级应用" && !JSON.stringify(t5).includes("J1") && !JSON.stringify(t5).includes("J2"), "C7b Markdown 表格首列单元格坐标(J1..J9)剥离且过滤 J1 表头行");
 }
 assert(et.includes("写入选区("), "C8 卡片新增「写入选区」按钮（与复制/重试同组）");
 assert(et.includes("确认覆盖"), "C9 覆盖确认按钮（needConfirm 流程）");
