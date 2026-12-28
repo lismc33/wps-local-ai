@@ -102,6 +102,12 @@ if (typeof parseFn === "function") {
   assert(Array.isArray(t7) && t7.length === 2 && t7[0] === "稳定接入，低成本快速部署" && t7[1] === "高性能扩展，支撑关键业务" && t7.every((x) => !x.includes("\t")), "C7d 单列目标(prompt 含 J 列)下 2 列 Markdown 表仅取目标列，不拼 TAB 溢出");
   const t8 = parseFn("```tsv\nJ1\t产品卖点\nJ2\t稳定接入，低成本快速部署\nJ3\t高性能扩展，支撑关键业务\n```", "填入 J 列");
   assert(Array.isArray(t8) && t8.length === 2 && t8[0] === "稳定接入，低成本快速部署" && t8[1] === "高性能扩展，支撑关键业务" && t8.every((x) => !x.includes("\t")), "C7e tsv 代码块含坐标列时自动剥离并滤除表头，保持单列");
+  const t9 = parseFn("J1:J9 填入内容：\n\n```text\nJ1=产品卖点\nJ2=低成本快速部署，稳定连接基础业务\nJ3=高并发高扩展，支撑复杂企业场景\nJ4=快速提取文档内容，结构化处理更高效\nJ5=高并发高扩展，支撑复杂企业场景\nJ6=本地离线识别，数据不出域更安全\nJ7=快速提取文档内容，结构化处理更高效\nJ8=低成本快速部署，稳定连接基础业务\nJ9=高并发高扩展，支撑复杂企业场景\n```", "在 J 列生成每个产品的简短中文卖点");
+  assert(Array.isArray(t9) && t9.length === 8 && t9[0] === "低成本快速部署，稳定连接基础业务" && t9[7] === "高并发高扩展，支撑复杂企业场景" && t9.every((x) => !/^J\d+=/.test(x) && !x.includes("\t")), "C7f text 代码块 J1=...~J9=... 剥离坐标等号前缀且滤除 J1 表头，精确返回 8 行对齐 J2:J9");
+  const t10 = parseFn("J1：核心卖点\nJ2：稳定接入，低成本快速部署\nJ3：高并发高扩展，支撑复杂企业场景", "在 J 列生成每个产品的简短中文卖点");
+  assert(Array.isArray(t10) && t10.length === 2 && t10[0] === "稳定接入，低成本快速部署" && t10[1] === "高并发高扩展，支撑复杂企业场景", "C7g 纯文本无围栏 J1：... 剥离坐标冒号前缀且滤除 J1 表头");
+  const t11 = parseFn("```text\nJ2==SUM(E2:G2)\nJ3==SUM(E3:G3)\n```", "填入 J 列");
+  assert(Array.isArray(t11) && t11.length === 2 && t11[0] === "=SUM(E2:G2)" && t11[1] === "=SUM(E3:G3)", "C7h 公式 J2==SUM(...) 仅剥离坐标前缀，保留公式首等号");
 }
 assert(et.includes("写入选区("), "C8 卡片新增「写入选区」按钮（与复制/重试同组）");
 assert(et.includes("确认覆盖"), "C9 覆盖确认按钮（needConfirm 流程）");

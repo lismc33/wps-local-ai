@@ -6,10 +6,10 @@
 ## [未发布] — stage66-C（2026-12-28）
 
 ### 实机闭环与小修
-- **E-06 Excel「批量生成」写入选区实机点击闭环与单列防溢出（升级为 PASS）**：
-  - 由操作者在真实 WPS Excel 隔离副本（`stage66c_excel_sales_copy.xlsx`）中打开「批量生成」浮窗并手动点击本地卡片上的「写入选区」按钮，`gateway.log` 实证 `POST /api/et/write-selection -> 200 1802ms` 与 `[et-write-selection] ok=true target=J2:J10 written=9 needConfirm=false force=false`（严格单列 0 溢出至 K 列；另前次点击 `target=J2:K5 written=8`），卡片进入 `done` 态且无 loading 重置或重复 `/api/v2/chat/completion`，COM 读回并保存后磁盘复核一致。
-  - `hook/stage31_network.js`：`parseE06Values(text, prompt)` 剥离 Markdown 表格首列单元格坐标（`J1..J9` / `第N行`）并过滤 `J1` 表头行；单列目标提示下优先代码块并对 2 列汇总表仅取目标列防止向右溢出到 K 列；成功横幅文案修正为「已写入 N 个单元格到 ...（Ctrl+Z 可撤销）」。
-  - `gateway/stage66_selftest.mjs`：新增 C7b–C7e 坐标列剥离、表头过滤与单列防溢出断言（共 47/47 PASS）。
+- **E-06 Excel「批量生成」写入选区实机点击闭环与单列精准对齐（升级为 PASS）**：
+  - 由操作者在真实 WPS Excel 隔离副本（`stage66c_excel_sales_copy.xlsx`）中打开「批量生成」浮窗并手动点击本地卡片上的「写入选区」按钮，`gateway.log` 实证 `POST /api/et/write-selection -> 200 1787ms` 与 `[et-write-selection] ok=true target=J2:J9 written=8 needConfirm=false force=false`（严格单列精准写入 `J2:J9` 8 格、0 溢出至 K 列、无 `J2=` 前缀），卡片进入 `done` 态且无 loading 重置或重复 `/api/v2/chat/completion`，COM 读回并保存后磁盘复核一致。
+  - `hook/stage31_network.js`：`parseE06Values(text, prompt)` 剥离 Markdown 表格/TSV 首列单元格坐标（`J1..J9` / `第N行`）以及 `J1=...` / `J1：...` 等号/冒号坐标前缀（公式 `J2==SUM(...)` 保留首等号）并过滤 `J1` 表头行；单列目标提示下优先代码块并对 2 列汇总表仅取目标列防止向右溢出到 K 列；成功横幅文案修正为「已写入 N 个单元格到 ...（Ctrl+Z 可撤销）」。
+  - `gateway/stage66_selftest.mjs`：新增 C7b–C7h 坐标列/等号冒号前缀剥离、表头过滤、公式等号保留与单列防溢出断言（共 50/50 PASS）。
   - 权威矩阵 `hook/stage61_feature_matrix.{md,json}` 升至 **PASS 42 / PARTIAL 9 / FAIL 0 / BLOCKED 4**（未测 0、FAIL 0、P0 0）。
 
 ## [未发布] — stage66 / stage66-B（2026-12-28）
